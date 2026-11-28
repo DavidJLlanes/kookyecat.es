@@ -1,0 +1,216 @@
+---
+const title = 'Kookye Cat';
+const description = 'Un gato hecho de cubos que te sigue con la mirada. Pruébalo: mueve el ratón y haz clic.';
+const url = 'https://kookyecat.es/';
+const ogImage = `${url}og.png`;
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={url} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="theme-color" content="#060913" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={ogImage} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+
+  <body>
+    <main class="hero">
+      <div class="stage-bg" id="cat-bg" aria-hidden="true"></div>
+
+      <section class="copy">
+        <p class="eyebrow">kookyecat.es</p>
+        <h1>Kookye Cat</h1>
+        <p class="lead">Un gato hecho de cubos. Acércate: te está mirando.</p>
+        <p class="hint" id="hint">Mueve el ratón · Haz clic</p>
+      </section>
+
+      <div
+        id="cat-stage"
+        class="stage"
+        role="img"
+        aria-label="Kookye Cat, un gato azul hecho de cubos, que sigue el cursor con la mirada"
+      >
+        <noscript><img src="/kookye-cat.webp" alt="Kookye Cat, un gato azul hecho de cubos" /></noscript>
+      </div>
+    </main>
+
+    <script>
+      import { mountCat } from '../scripts/voxel-cat.js';
+
+      const bg = document.getElementById('cat-bg');
+      const stage = document.getElementById('cat-stage');
+      if (bg && stage) {
+        const destroy = mountCat(bg, stage);
+        if (!destroy) {
+          // Sin WebGL: imagen estática.
+          const img = document.createElement('img');
+          img.src = '/kookye-cat.webp';
+          img.alt = 'Kookye Cat, un gato azul hecho de cubos';
+          stage.appendChild(img);
+        }
+      }
+
+      window.addEventListener(
+        'pointerdown',
+        () => document.getElementById('hint')?.classList.add('is-hidden'),
+        { once: true },
+      );
+    </script>
+
+    <style is:global>
+      :root {
+        --bg: #060913;
+        --text: #eaf2ff;
+        --muted: #8fa3c4;
+        --blue: #0e6bf0;
+        --cyan: #19c6ff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      }
+      body {
+        background:
+          radial-gradient(60% 55% at 72% 48%, rgba(14, 107, 240, 0.22), transparent 70%),
+          radial-gradient(40% 40% at 18% 90%, rgba(25, 198, 255, 0.08), transparent 70%),
+          var(--bg);
+      }
+
+      .hero {
+        position: relative;
+        overflow: hidden;
+        min-height: 100svh;
+        display: grid;
+        grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+        align-items: center;
+        gap: 2rem;
+        padding: clamp(1.25rem, 4vw, 4rem);
+        max-width: 1400px;
+        margin: 0 auto;
+      }
+
+      .copy {
+        position: relative;
+        z-index: 1;
+      }
+      .eyebrow {
+        margin: 0 0 1rem;
+        font-size: 0.85rem;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--cyan);
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(3rem, 9vw, 7rem);
+        line-height: 0.95;
+        letter-spacing: -0.03em;
+        font-weight: 800;
+        background: linear-gradient(180deg, #ffffff 10%, #9fd8ff 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .lead {
+        margin: 1.4rem 0 0;
+        max-width: 28ch;
+        font-size: clamp(1.05rem, 2vw, 1.35rem);
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .hint {
+        margin: 2.2rem 0 0;
+        font-size: 0.85rem;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        opacity: 0.85;
+        transition: opacity 0.6s ease;
+      }
+      .hint::before {
+        content: '';
+        display: inline-block;
+        width: 0.55rem;
+        height: 0.55rem;
+        margin-right: 0.6rem;
+        background: var(--cyan);
+        border-radius: 2px;
+        animation: pulse 1.8s ease-in-out infinite;
+      }
+      .hint.is-hidden {
+        opacity: 0;
+      }
+      @keyframes pulse {
+        50% {
+          transform: scale(1.5);
+          opacity: 0.5;
+        }
+      }
+
+      /* Capa a pantalla completa donde se dibujan los cubos */
+      .stage-bg {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+      }
+      /* Zona donde se coloca el gato (también recibe los clics) */
+      .stage {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: clamp(380px, 82svh, 900px);
+        cursor: pointer;
+      }
+      .stage img {
+        display: block;
+        width: min(100%, 560px);
+        height: auto;
+        margin: 0 auto;
+      }
+
+      @media (max-width: 800px) {
+        .hero {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto auto;
+          align-content: start;
+          gap: 0;
+          padding-top: 2rem;
+        }
+        .stage {
+          order: -1;
+          height: clamp(320px, 56svh, 560px);
+        }
+        .copy {
+          text-align: center;
+        }
+        .lead {
+          margin-inline: auto;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .hint::before {
+          animation: none;
+        }
+      }
+    </style>
+  </body>
+</html>
