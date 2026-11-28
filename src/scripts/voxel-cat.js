@@ -1,27 +1,32 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildCat, PALETTE } from './voxel-cat-data.js';
 
-// ---- Parámetros de "sensación" (ajustables) ----
+// ---- Sensación de la interacción ----
 const SPRING_K = 60; // fuerza con la que cada cubo vuelve a su sitio
 const SPRING_C = 9; // amortiguación (menos = más rebote)
-const PUSH_RADIUS = 4.5; // radio de influencia del cursor
+const PUSH_RADIUS = 4.5; // radio de influencia del cursor (en cubos)
 const PUSH_FORCE = 500; // cuánto se apartan los cubos
-const CAT_HEIGHT = 31; // alto (en cubos) que debe ocupar el gato en su zona
-const CAT_WIDTH = 25; // ancho (en cubos) que debe ocupar el gato en su zona
-const FACING = -0.5; // giro del cuerpo en reposo (algo de perfil, como en la imagen)
-const CAMERA_TILT = 0.36; // elevación de la cámara (se ve la tapa de la cabeza)
 
-// ---- Luz y material (calibrados sobre la imagen original) ----
-// Objetivo medido en la imagen: frente #0073fc, lateral en sombra #003ce2,
-// tapa #0390fb. Three.js divide la luz difusa entre π, de ahí el factor.
-const KEY_INTENSITY = 0.85 * Math.PI; // luz blanca principal, desde delante
-const GLINT_INTENSITY = 0.8; // luz de brillo para las aristas superiores
-const GLOW_INTENSITY = 0.6; // línea de brillo calculada en cada cara
-const TOP_INTENSITY = 0.9; // luz de cielo cian-verdosa: aclara las tapas
-const AMBIENT_INTENSITY = 0.75; // ambiente azul puro: sombras azul profundo
-const ENV_INTENSITY = 0.04; // reflejos del entorno
+// ---- Encuadre ----
+const CAT_HEIGHT = 30; // alto (en cubos) que debe ocupar el gato en su zona
+const CAT_WIDTH = 23; // ancho (en cubos) que debe ocupar el gato en su zona
+const FACING = -0.55; // giro del cuerpo en reposo (calibrado con la imagen original)
+const CAMERA_TILT = 0.3; // elevación de la cámara (calibrada: se ve la tapa de la cabeza)
+const FOV = 28; // calibrado con la imagen original
+
+// ---- Luz (calibrada sobre la imagen original) ----
+// La imagen tiene saturación 1: el azul siempre al máximo y todo el sombreado
+// en el canal verde (más verde = más cian). Por eso ninguna luz lleva rojo.
+// Three.js divide la luz difusa entre π, de ahí el factor.
+// Objetivo: frente #0073fc, lateral en sombra #003ce2, tapa #0390fb.
+const KEY_INTENSITY = 1.0 * Math.PI; // luz blanca principal, desde delante
+const TOP_INTENSITY = 1.05 * Math.PI; // luz verde cenital: tapas cian
+const AMBIENT_INTENSITY = 0.42 * Math.PI; // ambiente azul puro: sombras azules
+const SHADOW_STRENGTH = 0.8; // cuánto oscurecen las sombras proyectadas
+const AO_EDGE = 0.7; // oclusión en las aristas interiores
+const AO_CORNER = 0.5; // oclusión en las esquinas interiores
+const GLOW_INTENSITY = 0.62; // línea de brillo en la arista superior
 
 function mulberry32(seed) {
   return function () {
@@ -33,17 +38,30 @@ function mulberry32(seed) {
   };
 }
 
-// Acabado de cada cara del cubo (degradado, juntas oscuras y línea de brillo
-// en la arista superior), calculado en el shader a partir de la posición
-// dentro del cubo: se ve igual aunque el cubo mida pocos píxeles.
+// Acabado de cada cara (degradado, juntas oscuras, línea de brillo cian) y
+// oclusión ambiental a partir de los 26 vecinos de cada cubo. Se calcula en
+// el shader con la posición dentro del cubo, así se ve igual aunque cada
+// cubo mida pocos píxeles.
 function addCubeFinish(material) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uGlow = { value: GLOW_INTENSITY };
+    shader.uniforms.uAoEdge = { value: AO_EDGE };
+    shader.uniforms.uAoCorner = { value: AO_CORNER };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCubePos;\nvarying vec3 vCubeNormal;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec2 aNb;
+varying vec3 vCubePos;
+varying vec3 vCubeNormal;
+varying vec2 vNb;`,
+      )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvCubePos = position;\nvCubeNormal = normal;',
+        `#include <begin_vertex>
+vCubePos = position;
+vCubeNormal = normal;
+vNb = aNb;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -51,48 +69,103 @@ function addCubeFinish(material) {
         `#include <common>
 varying vec3 vCubePos;
 varying vec3 vCubeNormal;
+varying vec2 vNb;
 uniform float uGlow;
+uniform float uAoEdge;
+uniform float uAoCorner;
 float cubeHighlight;
-vec3 cubeBase;`,
+vec3 cubeGlowColor;
+
+float nbOcc(ivec3 d) {
+  int i = (d.x + 1) * 9 + (d.y + 1) * 3 + (d.z + 1);
+  int lo = int(vNb.x + 0.5);
+  int hi = int(vNb.y + 0.5);
+  if (i < 13) return float((lo >> i) & 1);
+  return float((hi >> (i - 14)) & 1);
+}`,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
 {
-  cubeBase = diffuseColor.rgb;
   vec3 n = vCubeNormal;
   vec3 a = abs(n);
-  vec2 f; // coordenadas en la cara: x a la derecha, y hacia arriba
-  if (a.y > a.x && a.y > a.z) f = vec2(vCubePos.x, -vCubePos.z * sign(n.y));
-  else if (a.x > a.z) f = vec2(-vCubePos.z * sign(n.x), vCubePos.y);
-  else f = vec2(vCubePos.x * sign(n.z), vCubePos.y);
-  f /= 0.985; // -0.5 .. 0.5
-  float shade = mix(0.84, 1.0, f.y + 0.5);
-  shade *= mix(1.0, 0.3, smoothstep(-0.40, -0.48, f.y)); // junta inferior
-  shade *= mix(1.0, 0.5, smoothstep(0.42, 0.49, f.x));   // junta derecha
+  vec2 f;          // coordenadas en la cara: x a la derecha, y hacia arriba
+  ivec3 N, T, B;   // normal, derecha y arriba de la cara, en celdas
+  if (a.y > a.x && a.y > a.z) {
+    float s = sign(n.y);
+    f = vec2(vCubePos.x, -vCubePos.z * s);
+    N = ivec3(0, int(s), 0); T = ivec3(1, 0, 0); B = ivec3(0, 0, -int(s));
+  } else if (a.x > a.z) {
+    float s = sign(n.x);
+    f = vec2(-vCubePos.z * s, vCubePos.y);
+    N = ivec3(int(s), 0, 0); T = ivec3(0, 0, -int(s)); B = ivec3(0, 1, 0);
+  } else {
+    float s = sign(n.z);
+    f = vec2(vCubePos.x * s, vCubePos.y);
+    N = ivec3(0, 0, int(s)); T = ivec3(int(s), 0, 0); B = ivec3(0, 1, 0);
+  }
+  f = clamp(f / 0.98, -0.5, 0.5);
+
+  // Oclusión ambiental: oscurece la cara junto a cada vecino que sobresale.
+  float wR = f.x + 0.5, wL = 0.5 - f.x, wU = f.y + 0.5, wD = 0.5 - f.y;
+  float oR = nbOcc(N + T), oL = nbOcc(N - T), oU = nbOcc(N + B), oD = nbOcc(N - B);
+  float occl = 0.0;
+  occl = max(occl, oR * wR * wR);
+  occl = max(occl, oL * wL * wL);
+  occl = max(occl, oU * wU * wU);
+  occl = max(occl, oD * wD * wD);
+  float edges = occl * uAoEdge;
+  float corner = 0.0;
+  corner = max(corner, nbOcc(N + T + B) * (1.0 - max(oR, oU)) * wR * wU);
+  corner = max(corner, nbOcc(N + T - B) * (1.0 - max(oR, oD)) * wR * wD);
+  corner = max(corner, nbOcc(N - T + B) * (1.0 - max(oL, oU)) * wL * wU);
+  corner = max(corner, nbOcc(N - T - B) * (1.0 - max(oL, oD)) * wL * wD);
+  float ao = (1.0 - edges) * (1.0 - corner * corner * uAoCorner);
+
+  // Acabado de la cara
+  float shade = mix(0.9, 1.0, f.y + 0.5);
+  shade *= mix(1.0, 0.4, smoothstep(-0.38, -0.49, f.y)); // junta inferior
+  shade *= mix(1.0, 0.6, smoothstep(0.40, 0.495, f.x));  // junta derecha
   shade *= mix(1.0, 0.85, smoothstep(-0.44, -0.495, f.x)); // junta izquierda
-  diffuseColor.rgb *= shade;
+
+  vec3 base = diffuseColor.rgb;
+  diffuseColor.rgb *= shade * ao;
+
+  // Línea de brillo arriba (y un poco a la izquierda). En los cubos azules es
+  // cian, sin rojo, para no apagar el color; en los negros y blancos, blanca.
   cubeHighlight = smoothstep(0.36, 0.43, f.y) * (1.0 - smoothstep(0.455, 0.49, f.y))
                 * (1.0 - smoothstep(0.40, 0.48, abs(f.x)) * 0.6);
   cubeHighlight += 0.18 * smoothstep(-0.38, -0.44, f.x) * (1.0 - smoothstep(-0.47, -0.495, f.x));
+  cubeHighlight *= mix(0.35, 1.0, ao);
+  float colored = step(0.5, base.b - base.r);
+  cubeGlowColor = mix(vec3(0.75), vec3(0.0, 0.55 + base.g * 0.45, 1.0), colored);
 }`,
       )
       .replace(
         '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\ntotalEmissiveRadiance += cubeHighlight * uGlow * (cubeBase * 0.85 + 0.15);',
+        `#include <emissivemap_fragment>
+totalEmissiveRadiance += cubeHighlight * uGlow * cubeGlowColor;`,
       );
   };
-  material.customProgramCacheKey = () => 'kookye-cube-finish';
+  material.customProgramCacheKey = () => 'kookye-cube-finish-v2';
   return material;
 }
 
 const damp = (a, b, lambda, dt) => a + (b - a) * (1 - Math.exp(-lambda * dt));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-// container: capa a pantalla completa donde se dibuja el lienzo.
+// container: capa donde se dibuja el lienzo.
 // anchor: elemento que marca dónde debe quedar el gato.
-export function mountCat(container, anchor = container) {
+// opts.still: pose fija sin animación (para calibrar y capturas).
+export function mountCat(container, anchor = container, opts = {}) {
+  const still = !!opts.still;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const settled = reduceMotion || still;
+  const facing = opts.yaw ?? FACING;
+  const tilt = opts.tilt ?? CAMERA_TILT;
+  const fov = opts.fov ?? FOV;
+  const small = Math.min(window.innerWidth, window.innerHeight) < 700;
 
   let renderer;
   try {
@@ -100,45 +173,48 @@ export function mountCat(container, anchor = container) {
       antialias: true,
       alpha: true,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: still,
     });
   } catch (err) {
     container.classList.add('no-webgl');
     return null;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const canvas = renderer.domElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none;';
   container.appendChild(canvas);
 
   const scene = new THREE.Scene();
-  const FOV = 32;
-  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 1000);
-  camera.position.set(0, 3, 72);
-  camera.lookAt(0, 0, 0);
+  const camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 2000);
 
   // ---- Luces ----
-  // Sin tone mapping: los azules salen tan saturados como en el diseño.
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Entorno de estudio para los reflejos del plástico brillante.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
-  scene.environmentIntensity = ENV_INTENSITY;
-  pmrem.dispose();
-
-  // Luz principal blanca desde delante, algo a la izquierda y arriba.
+  // Principal: blanca, desde delante, arriba y algo a la izquierda. Proyecta
+  // las sombras (cabeza sobre el pecho, orejas sobre la cabeza, cola...).
   const key = new THREE.DirectionalLight(0xffffff, KEY_INTENSITY);
-  key.position.set(-21.4, 41.6, 88.5);
+  key.position.set(-21, 42, 88);
+  key.castShadow = true;
+  key.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
+  key.shadow.camera.left = -24;
+  key.shadow.camera.right = 24;
+  key.shadow.camera.top = 24;
+  key.shadow.camera.bottom = -24;
+  key.shadow.camera.near = 40;
+  key.shadow.camera.far = 160;
+  key.shadow.bias = -0.0008;
+  key.shadow.normalBias = 0.04;
+  key.shadow.radius = 3;
+  key.shadow.intensity = SHADOW_STRENGTH;
   scene.add(key);
-  // Luz de brillo: colocada para que su reflejo caiga en el bisel superior
-  // de cada cubo visto desde la cámara (la línea clara de la imagen).
-  const glint = new THREE.DirectionalLight(0xffffff, GLINT_INTENSITY);
-  glint.position.set(-56, 80, 10);
-  scene.add(glint);
-  // Luz de cielo (sin reflejos): tapas con el tono cian-verdoso de la imagen
-  // y el resto de caras en azul profundo, nunca grises.
-  scene.add(new THREE.HemisphereLight(0x10ff60, 0x0008ff, TOP_INTENSITY));
+  scene.add(key.target);
+  // Cenital verde: aclara solo las caras de arriba hacia el cian.
+  const top = new THREE.DirectionalLight(0x00ff6a, TOP_INTENSITY);
+  top.position.set(0, 100, 0);
+  scene.add(top);
+  // Ambiente azul puro: lo que no recibe luz directa queda azul profundo.
   scene.add(new THREE.AmbientLight(0x0000ff, AMBIENT_INTENSITY));
 
   // ---- Jerarquía ----
@@ -169,46 +245,58 @@ export function mountCat(container, anchor = container) {
   tailGroup.position.set(...cat.pivots.tail);
   breathe.add(tailGroup);
 
-  // Sombra suave en el suelo
-  {
+  // Suelo invisible que solo recibe la sombra del gato, más un halo suave.
+  if (opts.ground !== false) {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.ShadowMaterial({ color: 0x000820, opacity: 0.5 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(cat.center[0], -0.5, cat.center[2]);
+    ground.receiveShadow = true;
+    root.add(ground);
+
     const c = document.createElement('canvas');
     c.width = c.height = 128;
     const g = c.getContext('2d');
     const grad = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-    grad.addColorStop(0, 'rgba(0,0,0,0.55)');
+    grad.addColorStop(0, 'rgba(0,0,0,0.5)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(28, 28),
+    const halo = new THREE.Mesh(
+      new THREE.PlaneGeometry(30, 30),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
     );
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.set(0.5, -0.49, 0);
-    root.add(shadow);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.set(cat.center[0], -0.51, cat.center[2]);
+    root.add(halo);
   }
 
   // ---- Cubos ----
-  // Cubo algo menor que 1 para que se vea la junta, aristas apenas redondeadas
-  // para la línea de brillo en cada borde.
-  const geo = new RoundedBoxGeometry(0.985, 0.985, 0.985, 3, 0.065);
-  const mat = addCubeFinish(new THREE.MeshPhysicalMaterial({
-    roughness: 0.35,
-    metalness: 0,
-    clearcoat: 1,
-    clearcoatRoughness: 0.14,
-    specularIntensity: 0.15,
-  }));
+  const geo = new RoundedBoxGeometry(0.98, 0.98, 0.98, 3, 0.11);
+  // Sin especular: el reflejo blanco añadiría rojo y apagaría el azul. Los
+  // brillos los pinta el shader, en cian.
+  const mat = addCubeFinish(new THREE.MeshLambertMaterial());
   const rnd = mulberry32(20261128);
   const tmpColor = new THREE.Color();
 
   function buildPart(cells, origin, parent) {
     const n = cells.length;
-    const mesh = new THREE.InstancedMesh(geo, mat, n);
+    const pgeo = geo.clone();
+    const nb = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      nb[i * 2] = cells[i].nb[0];
+      nb[i * 2 + 1] = cells[i].nb[1];
+    }
+    pgeo.setAttribute('aNb', new THREE.InstancedBufferAttribute(nb, 2));
+    const mesh = new THREE.InstancedMesh(pgeo, mat, n);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     const home = new Float32Array(n * 3);
     const off = new Float32Array(n * 3);
     const vel = new Float32Array(n * 3);
@@ -223,7 +311,7 @@ export function mountCat(container, anchor = container) {
       home[j + 1] = c.y - origin[1];
       home[j + 2] = c.z - origin[2];
 
-      if (reduceMotion) {
+      if (settled) {
         asleep[i] = 1;
       } else {
         // Los cubos empiezan dispersos y se montan de abajo hacia arriba.
@@ -247,7 +335,6 @@ export function mountCat(container, anchor = container) {
       arr[base + 14] = home[j + 2] + off[j + 2];
 
       tmpColor.setHex(PALETTE[c.c]);
-      if (c.c === 'b' || c.c === 'c') tmpColor.multiplyScalar(0.97 + rnd() * 0.05);
       mesh.setColorAt(i, tmpColor);
     }
     mesh.instanceColor.needsUpdate = true;
@@ -312,10 +399,7 @@ export function mountCat(container, anchor = container) {
       oz += vz * dt;
 
       const base = i * 16;
-      if (
-        ox * ox + oy * oy + oz * oz < 1e-5 &&
-        vx * vx + vy * vy + vz * vz < 1e-4
-      ) {
+      if (ox * ox + oy * oy + oz * oz < 1e-5 && vx * vx + vy * vy + vz * vz < 1e-4) {
         off[j] = off[j + 1] = off[j + 2] = 0;
         vel[j] = vel[j + 1] = vel[j + 2] = 0;
         asleep[i] = 1;
@@ -341,14 +425,14 @@ export function mountCat(container, anchor = container) {
   // Al hacer clic, los cubos salen despedidos y vuelven a montarse.
   let lastBurst = -10;
   function burst(t) {
-    if (reduceMotion || t - lastBurst < 0.6) return;
+    if (settled || t - lastBurst < 0.6) return;
     lastBurst = t;
     for (const p of partList) {
       for (let i = 0; i < p.n; i++) {
         const j = i * 3;
-        let dx = p.home[j] + (rnd() - 0.5) * 6;
-        let dy = p.home[j + 1] + 8 + (rnd() - 0.5) * 6;
-        let dz = p.home[j + 2] + (rnd() - 0.5) * 6;
+        const dx = p.home[j] + (rnd() - 0.5) * 6;
+        const dy = p.home[j + 1] + 8 + (rnd() - 0.5) * 6;
+        const dz = p.home[j + 2] + (rnd() - 0.5) * 6;
         const len = Math.hypot(dx, dy, dz) || 1;
         const speed = 30 + rnd() * 40;
         p.vel[j] += (dx / len) * speed;
@@ -364,7 +448,7 @@ export function mountCat(container, anchor = container) {
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   let pointerInside = false;
-  const look = { x: 0, y: 0 }; // hacia dónde mira (-1..1), relativo al contenedor
+  const look = { x: 0, y: 0 }; // hacia dónde mira (-1..1), relativo al ancla
   let hasPointer = false;
 
   function onWindowMove(e) {
@@ -391,9 +475,11 @@ export function mountCat(container, anchor = container) {
       burst(performance.now() / 1000 - t0);
     }
   }
-  window.addEventListener('pointermove', onWindowMove, { passive: true });
-  window.addEventListener('pointerdown', onDown);
-  document.documentElement.addEventListener('pointerleave', onLeave);
+  if (!still) {
+    window.addEventListener('pointermove', onWindowMove, { passive: true });
+    window.addEventListener('pointerdown', onDown);
+    document.documentElement.addEventListener('pointerleave', onLeave);
+  }
 
   // ---- Tamaño ----
   function resize() {
@@ -405,10 +491,12 @@ export function mountCat(container, anchor = container) {
     // Escala para que el gato ocupe la zona marcada por el ancla.
     const cr = container.getBoundingClientRect();
     const ar = anchor.getBoundingClientRect();
-    const ppu = Math.max(1, Math.min(ar.height / CAT_HEIGHT, ar.width / CAT_WIDTH)); // píxeles por cubo
+    const catH = opts.catHeight ?? CAT_HEIGHT;
+    const catW = opts.catWidth ?? CAT_WIDTH;
+    const ppu = Math.max(1, Math.min(ar.height / catH, ar.width / catW)); // px por cubo
     const visibleH = h / ppu;
-    const dist = clamp(visibleH / (2 * Math.tan((FOV * Math.PI) / 360)), 30, 600);
-    camera.position.set(0, dist * CAMERA_TILT, dist * Math.sqrt(1 - CAMERA_TILT * CAMERA_TILT));
+    const dist = clamp(visibleH / (2 * Math.tan((fov * Math.PI) / 360)), 30, 1200);
+    camera.position.set(0, dist * tilt, dist * Math.sqrt(1 - tilt * tilt));
     camera.lookAt(0, 0, 0);
 
     // Desplaza la imagen para que el gato quede en el centro del ancla.
@@ -430,11 +518,12 @@ export function mountCat(container, anchor = container) {
 
   let blinkAt = 2.2;
   let blinkStart = -1;
-  let t0 = performance.now() / 1000;
+  const t0 = performance.now() / 1000;
   let last = performance.now();
   let raf = 0;
   let running = true;
-  let yaw = FACING;
+  let yaw = facing;
+  let frames = 0;
 
   function frame() {
     raf = requestAnimationFrame(frame);
@@ -444,37 +533,42 @@ export function mountCat(container, anchor = container) {
     last = now;
     const t = Math.max(0, now / 1000 - t0);
 
-    // Mirada: sigue el cursor; sin cursor, curiosea.
-    const wander = hasPointer ? 0 : 1;
-    const tx = look.x + wander * Math.sin(t * 0.5) * 0.5;
-    const ty = look.y + wander * Math.sin(t * 0.7 + 1) * 0.2;
-    const amp = reduceMotion ? 0.35 : 1;
-    headGroup.rotation.y = damp(headGroup.rotation.y, tx * 0.55 * amp, 7, dt);
-    headGroup.rotation.x = damp(headGroup.rotation.x, -ty * 0.3 * amp, 7, dt);
-    headGroup.rotation.z = damp(headGroup.rotation.z, -tx * 0.07 * amp, 7, dt);
-    yaw = damp(yaw, FACING + tx * 0.12 * amp + (reduceMotion ? 0 : Math.sin(t * 0.4) * 0.04), 3, dt);
-    pivot.rotation.y = yaw;
+    if (still) {
+      pivot.rotation.y = facing;
+      headGroup.rotation.set(0, opts.headYaw ?? 0, 0);
+    } else {
+      // Mirada: sigue el cursor; sin cursor, curiosea.
+      const wander = hasPointer ? 0 : 1;
+      const tx = look.x + wander * Math.sin(t * 0.5) * 0.5;
+      const ty = look.y + wander * Math.sin(t * 0.7 + 1) * 0.2;
+      const amp = reduceMotion ? 0.35 : 1;
+      headGroup.rotation.y = damp(headGroup.rotation.y, tx * 0.55 * amp, 7, dt);
+      headGroup.rotation.x = damp(headGroup.rotation.x, -ty * 0.3 * amp, 7, dt);
+      headGroup.rotation.z = damp(headGroup.rotation.z, -tx * 0.07 * amp, 7, dt);
+      yaw = damp(yaw, facing + tx * 0.12 * amp + (reduceMotion ? 0 : Math.sin(t * 0.4) * 0.04), 3, dt);
+      pivot.rotation.y = yaw;
 
-    // Cola y respiración
-    tailGroup.rotation.y = reduceMotion ? 0 : Math.sin(t * 2.2) * 0.06;
-    breathe.scale.y = reduceMotion ? 1 : 1 + 0.012 * Math.sin(t * 1.6);
+      // Cola y respiración
+      tailGroup.rotation.y = reduceMotion ? 0 : Math.sin(t * 2.2) * 0.05;
+      breathe.scale.y = reduceMotion ? 1 : 1 + 0.012 * Math.sin(t * 1.6);
 
-    // Parpadeo
-    if (blinkStart < 0 && t > blinkAt && !reduceMotion) blinkStart = t;
-    if (blinkStart >= 0) {
-      const k = (t - blinkStart) / 0.17;
-      if (k >= 1) {
-        blinkStart = -1;
-        blinkAt = t + 2.4 + Math.random() * 3.4;
-        eyesGroup.scale.y = 1;
-      } else {
-        eyesGroup.scale.y = 1 - 0.92 * Math.sin(Math.PI * k);
+      // Parpadeo
+      if (blinkStart < 0 && t > blinkAt && !reduceMotion) blinkStart = t;
+      if (blinkStart >= 0) {
+        const k = (t - blinkStart) / 0.17;
+        if (k >= 1) {
+          blinkStart = -1;
+          blinkAt = t + 2.4 + Math.random() * 3.4;
+          eyesGroup.scale.y = 1;
+        } else {
+          eyesGroup.scale.y = 1 - 0.92 * Math.sin(Math.PI * k);
+        }
       }
     }
 
     // Rayo del cursor en el espacio local de cada pieza
     let rayWorld = null;
-    if (pointerInside && !reduceMotion) {
+    if (pointerInside && !settled) {
       scene.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
       rayWorld = raycaster.ray;
@@ -497,6 +591,7 @@ export function mountCat(container, anchor = container) {
     }
 
     renderer.render(scene, camera);
+    if (++frames === 3) container.dataset.rendered = '1';
   }
 
   // Solo renderiza mientras es visible.
@@ -515,18 +610,32 @@ export function mountCat(container, anchor = container) {
 
   container.classList.add('is-ready');
 
+  if (still) {
+    // Para calibrar: proyecta un punto del modelo a píxeles de pantalla.
+    const v = new THREE.Vector3();
+    container.__project = (x, y, z, part = 'body') => {
+      const grp = part === 'head' ? headGroup : root;
+      const o = part === 'head' ? cat.pivots.neck : [0, 0, 0];
+      scene.updateMatrixWorld(true);
+      v.set(x - o[0], y - o[1], z - o[2]).applyMatrix4(grp.matrixWorld).project(camera);
+      const r = container.getBoundingClientRect();
+      return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+    };
+    container.__cells = cat;
+  }
+
   return function destroy() {
     running = false;
     cancelAnimationFrame(raf);
     io.disconnect();
     ro.disconnect();
     window.removeEventListener('pointermove', onWindowMove);
-    document.documentElement.removeEventListener('pointerleave', onLeave);
     window.removeEventListener('pointerdown', onDown);
+    document.documentElement.removeEventListener('pointerleave', onLeave);
     renderer.dispose();
     geo.dispose();
+    for (const p of partList) p.mesh.geometry.dispose();
     mat.dispose();
-    envTex.dispose();
     canvas.remove();
   };
 }

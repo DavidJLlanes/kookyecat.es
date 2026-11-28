@@ -2,12 +2,13 @@
 // Cada celda es un cubo de 1x1x1. Ejes: x derecha, y arriba, z hacia el espectador.
 // El gato mira hacia +z; el origen está en el suelo, centrado en el cuerpo.
 
-// Colores medidos sobre la imagen original.
+// Colores medidos sobre la imagen original: saturación 1 (sin rojo), tono 217°.
 export const PALETTE = {
-  b: 0x0074ff, // azul base
-  c: 0x14c2ff, // cian (hocico, pecho, patas, orejas)
-  k: 0x0b0b0e, // negro (ojos, nariz)
-  w: 0xf3f1f0, // brillo de los ojos
+  b: 0x0073ff, // azul eléctrico
+  c: 0x00c4ff, // cian
+  l: 0x009dff, // azul claro (babero)
+  k: 0x0a0a0d, // negro (ojos, nariz)
+  w: 0xf2f0ef, // brillo de los ojos
 };
 
 const key = (x, y, z) => `${x},${y},${z}`;
@@ -59,119 +60,189 @@ class Cells {
   }
 }
 
+// Medidas tomadas de la imagen original contando cubos (37 px cada uno).
+// La cabeza tiene 12 cubos de ancho (x -6..5), así que el eje de simetría
+// está en x = -0.5; m(x) devuelve la columna simétrica.
+const m = (x) => -1 - x;
+
 export function buildCat() {
   const body = new Cells();
   const head = new Cells();
   const eyes = new Cells();
   const tail = new Cells();
 
+  // Caja simétrica respecto a x = -0.5 (x0..x1 en el lado derecho, x >= 0)
+  const msym = (cells, x0, x1, y0, y1, z0, z1, c) => {
+    cells.box(x0, x1, y0, y1, z0, z1, c);
+    cells.box(m(x1), m(x0), y0, y1, z0, z1, c);
+  };
+
   // ================= CUERPO (sentado) =================
-  body.box(-5, 5, 0, 11, -5, 2, 'b'); // torso
-  body.box(-4, 4, 5, 11, 3, 3, 'b'); // pecho abultado
-  // Babero cian: ancho arriba y en punta hacia abajo.
-  for (const [y, a, b] of [[11, -3, 3], [10, -3, 2], [9, -2, 2], [8, -1, 1]]) {
-    for (let x = a; x <= b; x++) body.paint(x, y, 3, 'c');
+  // Torso: 10 de ancho, 12 de alto; bajo el pecho queda retrasado para que
+  // las patas sobresalgan y el hueco entre ellas quede en sombra.
+  body.box(-5, 4, 0, 11, -7, 0, 'b');
+  // Pecho: a ras de las patas; el babero abulta un cubo más.
+  body.box(-5, 4, 6, 11, 1, 2, 'b');
+  const bib = { 11: [-4, 3], 10: [-4, 3], 9: [-3, 2], 8: [-2, 1], 7: [-1, 0] };
+  for (const [y, [a, b]] of Object.entries(bib)) {
+    for (let x = a; x <= b; x++) body.set(x, +y, 3, 'l').paint(x, +y, 2, 'l');
   }
 
-  // Patas delanteras (3 de ancho, separadas por un hueco)
-  body.sym(1, 4, 0, 6, 3, 4, 'b');
-  body.sym(1, 1, 2, 5, 4, 4, 'c');
-  // Patitas: salen 2 cubos hacia delante, con cian en la parte de arriba
-  body.sym(1, 4, 0, 1, 5, 6, 'b');
-  body.sym(2, 3, 1, 1, 5, 6, 'c');
+  // Patas delanteras: columnas de 4 que sobresalen 2, con un hueco de 2 entre ellas.
+  msym(body, 1, 4, 0, 5, 1, 2, 'b');
+  body.paint(-4, 2, 2, 'c').paint(-4, 3, 2, 'c').paint(3, 2, 2, 'c');
+  // Patitas: 4 de ancho, sobresalen 2 más, con cian en el centro de arriba.
+  msym(body, 1, 4, 0, 1, 3, 4, 'b');
+  msym(body, 2, 3, 1, 1, 3, 4, 'c');
+  for (const x of [1, 4]) body.del(x, 1, 4).del(m(x), 1, 4); // esquinas redondeadas
 
-  // Ancas grandes y redondeadas en los laterales
-  body.sym(6, 8, 0, 6, -6, 1, 'b');
-  body.sym(6, 7, 7, 7, -5, 0, 'b');
-  body.sym(6, 6, 8, 8, -4, -1, 'b');
-  for (const sx of [-1, 1]) {
-    body.del(sx * 8, 6, -6).del(sx * 8, 6, 1).del(sx * 8, 5, 1);
+  // Ancas: cúpula redondeada a cada lado (elipsoide), como en la imagen.
+  const hc = { x: 5.2, y: 3.2, z: -3.2 }, hr = { x: 2.3, y: 6.3, z: 4.4 };
+  for (let x = 5; x <= 7; x++) {
+    for (let y = 0; y <= 10; y++) {
+      for (let z = -8; z <= 1; z++) {
+        const yy = Math.max(0, y - hc.y); // por debajo del centro, recto hasta el suelo
+        const d = ((x - hc.x) / hr.x) ** 2 + (yy / hr.y) ** 2 + ((z - hc.z) / hr.z) ** 2;
+        if (d <= 1) body.set(x, y, z, 'b').set(m(x), y, z, 'b');
+      }
+    }
   }
-  // Pies traseros asomando delante de las ancas
-  body.sym(6, 8, 0, 1, 2, 3, 'b');
-  body.sym(7, 8, 1, 1, 2, 3, 'c');
+  // Reflejo cian en lo alto del anca
+  for (const [y, z] of [[7, -3], [7, -2], [8, -3], [6, -4]]) {
+    body.paint(7, y, z, 'c').paint(m(7), y, z, 'c');
+  }
+  // Lomo: redondea la arista trasera superior del torso
+  for (let x = -5; x <= 4; x++) {
+    for (const [y, z] of [[11, -7], [11, -6], [10, -7], [11, -5], [9, -7], [10, -6]]) body.del(x, y, z);
+  }
+
+  // Pies traseros delante del anca
+  msym(body, 5, 6, 0, 1, 0, 1, 'b');
+  msym(body, 5, 6, 1, 1, 0, 1, 'c');
 
   // ================= CABEZA =================
-  const HX = 6, Y0 = 12, Y1 = 21, HZ = 5;
-  head.box(-HX, HX, Y0, Y1, -HZ, HZ, 'b');
-  // Aristas redondeadas
-  for (let y = Y0; y <= Y1; y++) {
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) head.del(sx * HX, y, sz * HZ);
-  }
-  for (let x = -HX; x <= HX; x++) head.del(x, Y1, HZ).del(x, Y1, -HZ).del(x, Y0, -HZ);
-  for (let z = -HZ; z <= HZ; z++) head.del(HX, Y1, z).del(-HX, Y1, z);
-  // Mofletes abultados en la parte baja de los lados
-  head.sym(7, 7, 13, 17, -2, 3, 'b');
+  // 12 de ancho, 8 de alto en la cara, 8 de fondo; sobresale 1 sobre el pecho.
+  const X0 = -6, X1 = 5, Y0 = 12, Y1 = 19, Z0 = -4, Z1 = 3;
+  head.box(X0, X1, Y0, Y1, Z0, Z1, 'b');
+  // Esquinas redondeadas: aristas verticales, borde superior delantero y trasero.
+  // Solo las aristas verticales de atrás; delante, solo la esquina de arriba.
+  for (let y = Y0; y <= Y1; y++) head.del(X0, y, Z0).del(X1, y, Z0);
+  head.del(X0, Y1 - 1, Z1).del(X1, Y1 - 1, Z1).del(X0, Y0, Z1).del(X1, Y0, Z1);
+  for (let x = X0; x <= X1; x++) head.del(x, Y1, Z1).del(x, Y1, Z0).del(x, Y0, Z0);
+  for (let z = Z0; z <= Z1; z++) head.del(X0, Y1, z).del(X1, Y1, z);
+  head.del(X0 + 1, Y1, Z1 - 1).del(X1 - 1, Y1, Z1 - 1);
 
-  // Orejas: triángulo con el lado exterior recto, escalonado por dentro,
-  // con un hueco interior y cian en los escalones y la punta.
-  // [y, x interior, x exterior]
-  const ear = [
-    [22, 1, 6],
-    [23, 2, 6],
-    [24, 3, 6],
-    [25, 4, 6],
-    [26, 5, 6],
-  ];
-  ear.forEach(([y, xa, xb], i) => {
+  // Ojos 2x2 (columnas 2-3 y 8-9), filas 3-4 desde arriba, brillo arriba a la izquierda.
+  for (const [xa, xb] of [[-4, -3], [2, 3]]) {
     for (let x = xa; x <= xb; x++) {
-      for (let z = -3; z <= 0; z++) {
-        const front = z === 0;
-        // Hueco: la capa delantera se quita en el interior de la oreja
-        if (front && x > xa && x < xb && i < ear.length - 2) continue;
-        let c = 'b';
-        if (front && x === xa) c = 'c'; // escalones del borde interior
-        if (i === ear.length - 1 && x === xa && z >= -1) c = 'c'; // punta
-        head.set(x, y, z, c).set(-x, y, z, c);
+      for (let y = 16; y <= 17; y++) {
+        head.del(x, y, Z1);
+        eyes.set(x, y, Z1, x === xa && y === 17 ? 'w' : 'k');
+      }
+    }
+  }
+
+  // Hocico justo bajo los ojos: nariz de 1 cubo arriba, surco debajo y dos
+  // mofletes abultados.
+  const F = Z1 + 1;
+  for (const x of [-2, -1, 1, 2]) head.set(x, 15, F, 'c');
+  for (let x = -3; x <= 3; x++) head.set(x, 14, F, x === 0 ? 'b' : 'c');
+  for (const x of [-2, -1, 1, 2]) head.set(x, 13, F, 'c').set(x, 12, F, 'c');
+  head.set(0, 13, F, 'b');
+  for (const x of [-2, -1, 1, 2]) head.set(x, 14, F + 1, 'c').set(x, 13, F + 1, 'c');
+  head.set(0, 15, F, 'k').set(0, 15, F + 1, 'k'); // nariz
+
+  // Orejas: finas (2 de fondo), con el lado exterior recto en el borde de la
+  // cabeza, escalonadas por dentro y con el interior hundido. El borde
+  // interior y la punta son cian.
+  // [y, x exterior, x interior]  (lado izquierdo; el derecho es simétrico)
+  const ear = [
+    [20, -6, -1],
+    [21, -6, -2],
+    [22, -6, -3],
+    [23, -6, -4],
+    [24, -6, -5],
+  ];
+  const EZ = -1; // cara delantera de la oreja (asentada en la mitad trasera)
+  ear.forEach(([y, xo, xi], i) => {
+    const last = i === ear.length - 1;
+    for (let x = xo; x <= xi; x++) {
+      // capa trasera: siempre llena
+      head.set(x, y, EZ - 1, 'b').set(m(x), y, EZ - 1, 'b');
+      // capa delantera: solo el borde exterior, el borde interior y la base
+      const inner = x === xi;
+      const outer = x === xo;
+      if (outer || inner || i === 0 || last) {
+        const c = inner && i >= 1 ? 'c' : last ? 'c' : 'b';
+        head.set(x, y, EZ, c).set(m(x), y, EZ, c);
+      } else {
+        // hueco: el fondo, un cubo más atrás, en azul (lo oscurece la oclusión)
+        head.paint(x, y, EZ - 1, 'b');
       }
     }
   });
-
-  // Hocico cian de 2 de fondo, con la nariz negra arriba en el centro
-  head.box(-3, 3, 12, 14, 6, 6, 'c');
-  head.box(-2, -1, 12, 13, 7, 7, 'c');
-  head.box(1, 2, 12, 13, 7, 7, 'c');
-  head.paint(0, 12, 6, 'b');
-  head.set(0, 14, 7, 'k').paint(0, 14, 6, 'k').paint(0, 13, 6, 'k');
-
-  // Ojos 2x2 con brillo blanco arriba a la izquierda
-  for (const [xa, xb] of [[-4, -3], [3, 4]]) {
-    for (let x = xa; x <= xb; x++) {
-      for (let y = 16; y <= 17; y++) {
-        head.del(x, y, HZ);
-        eyes.set(x, y, HZ, x === xa && y === 17 ? 'w' : 'k');
-      }
-    }
-  }
+  // Mofletes: la cabeza se ensancha un cubo a cada lado en la parte baja.
+  for (const x of [X0 - 1, X1 + 1]) head.box(x, x, 12, 15, -2, 1, 'b');
 
   // ================= COLA =================
-  // Gruesa (2x2), sale de detrás y rodea el anca hasta delante, punta cian.
-  const path = [
-    [7, -8],
-    [8, -7],
-    [9, -5],
-    [9, -3],
-    [9, -1],
-    [9, 1],
-    [9, 3],
-    [8, 4],
-    [6, 5],
+  // Gruesa (2x2): sale de atrás y rodea el anca pegada al suelo hasta delante.
+  // Puntos de control (x, z) de la curva; se rellena con una sección 2x2.
+  const ctrl = [
+    [3, -9],
+    [5.5, -8.5],
+    [7.2, -6.5],
+    [7.4, -3],
+    [7, 0],
+    [6, 2],
+    [4.5, 2.6],
   ];
-  path.forEach(([x, z]) => tail.box(x, x + 1, 0, 1, z, z + 1, 'b'));
-  // Punta: los cubos superiores del final en cian
-  tail.box(6, 7, 1, 1, 5, 6, 'c');
-  tail.box(8, 9, 1, 1, 4, 5, 'c');
+  const tailCells = [];
+  for (let i = 0; i < ctrl.length - 1; i++) {
+    const [ax, az] = ctrl[i];
+    const [bx, bz] = ctrl[i + 1];
+    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) * 3);
+    for (let k = 0; k <= steps; k++) {
+      const x = Math.round(ax + ((bx - ax) * k) / steps);
+      const z = Math.round(az + ((bz - az) * k) / steps);
+      tail.box(x, x + 1, 0, 1, z, z + 1, 'b');
+    }
+  }
+  // La cola no puede ocupar celdas del cuerpo
+  for (const k of [...tail.map.keys()]) if (body.map.has(k)) tail.map.delete(k);
+  // Punta cian: los cubos superiores del extremo delantero
+  for (const v of tail.map.values()) if (v.y === 1 && v.z >= 1) v.c = 'c';
+
+  const all = { body, head, eyes, tail };
+  // Ocupación conjunta, para la oclusión ambiental entre piezas.
+  const occupied = new Set();
+  for (const c of Object.values(all)) for (const k of c.map.keys()) occupied.add(k);
+
+  const pack = (cells) =>
+    cells.surface().map((v) => {
+      // Máscara de los 26 vecinos (índice (dx+1)*9+(dy+1)*3+(dz+1), sin el 13).
+      let lo = 0,
+        hi = 0;
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++) {
+            const i = (dx + 1) * 9 + (dy + 1) * 3 + (dz + 1);
+            if (i === 13 || !occupied.has(key(v.x + dx, v.y + dy, v.z + dz))) continue;
+            if (i < 13) lo |= 1 << i;
+            else hi |= 1 << (i - 14);
+          }
+      return { ...v, nb: [lo, hi] };
+    });
 
   return {
-    body: body.surface(),
-    head: head.surface(),
-    eyes: eyes.surface(),
-    tail: tail.surface(),
+    body: pack(body),
+    head: pack(head),
+    eyes: pack(eyes),
+    tail: pack(tail),
     pivots: {
-      neck: [0, 11, 0],
-      eyes: [0, 16.5, 5],
-      tail: [7.5, 0.5, -7.5],
+      neck: [-0.5, 11.5, -0.5],
+      eyes: [-0.5, 16.5, 3],
+      tail: [3.5, 0.5, -8.5],
     },
-    center: [0.5, 13, 0],
+    center: [-0.5, 12.5, -2],
   };
 }
