@@ -2,11 +2,12 @@
 // Cada celda es un cubo de 1x1x1. Ejes: x derecha, y arriba, z hacia el espectador.
 // El gato mira hacia +z; el origen está en el suelo, centrado en el cuerpo.
 
+// Colores medidos sobre la imagen original.
 export const PALETTE = {
-  b: 0x1a80ff, // azul base
-  c: 0x38d6ff, // cian (hocico, pecho, patas, orejas)
-  k: 0x060910, // negro (ojos, nariz)
-  w: 0xffffff, // brillo de los ojos
+  b: 0x0074ff, // azul base
+  c: 0x14c2ff, // cian (hocico, pecho, patas, orejas)
+  k: 0x0b0b0e, // negro (ojos, nariz)
+  w: 0xf3f1f0, // brillo de los ojos
 };
 
 const key = (x, y, z) => `${x},${y},${z}`;
@@ -65,115 +66,112 @@ export function buildCat() {
   const tail = new Cells();
 
   // ================= CUERPO (sentado) =================
-  // Torso más estrecho que la cabeza.
-  body.box(-5, 5, 0, 11, -5, 2, 'b');
-  // Pecho abultado con babero cian en forma de corazón invertido.
-  body.box(-4, 4, 5, 11, 3, 3, 'b');
-  for (const [y, w] of [[11, 3], [10, 3], [9, 2], [8, 2], [7, 1], [6, 0]]) {
-    for (let x = -w; x <= w; x++) body.paint(x, y, 3, 'c');
+  body.box(-5, 5, 0, 11, -5, 2, 'b'); // torso
+  body.box(-4, 4, 5, 11, 3, 3, 'b'); // pecho abultado
+  // Babero cian: ancho arriba y en punta hacia abajo.
+  for (const [y, a, b] of [[11, -3, 3], [10, -3, 2], [9, -2, 2], [8, -1, 1]]) {
+    for (let x = a; x <= b; x++) body.paint(x, y, 3, 'c');
   }
 
-  // Patas delanteras, con una franja cian en el borde interior.
+  // Patas delanteras (3 de ancho, separadas por un hueco)
   body.sym(1, 4, 0, 6, 3, 4, 'b');
   body.sym(1, 1, 2, 5, 4, 4, 'c');
-  // Patitas delanteras: sobresalen, con la parte de arriba cian.
+  // Patitas: salen 2 cubos hacia delante, con cian en la parte de arriba
   body.sym(1, 4, 0, 1, 5, 6, 'b');
-  body.sym(1, 4, 1, 1, 5, 6, 'c');
+  body.sym(2, 3, 1, 1, 5, 6, 'c');
 
-  // Ancas a los lados, redondeadas arriba, con reflejos cian.
-  body.sym(6, 7, 0, 7, -6, 1, 'b');
-  body.sym(6, 6, 8, 8, -5, 0, 'b');
-  for (const sx of [-1, 1]) body.del(sx * 7, 7, -6).del(sx * 7, 7, 1);
-  body.sym(7, 7, 3, 5, -4, -1, 'c');
-  body.sym(7, 7, 2, 2, -2, -2, 'c');
-  // Patas traseras asomando delante de las ancas.
-  body.sym(6, 7, 0, 1, 2, 3, 'b');
-  body.sym(6, 7, 1, 1, 2, 3, 'c');
+  // Ancas grandes y redondeadas en los laterales
+  body.sym(6, 8, 0, 6, -6, 1, 'b');
+  body.sym(6, 7, 7, 7, -5, 0, 'b');
+  body.sym(6, 6, 8, 8, -4, -1, 'b');
+  for (const sx of [-1, 1]) {
+    body.del(sx * 8, 6, -6).del(sx * 8, 6, 1).del(sx * 8, 5, 1);
+  }
+  // Pies traseros asomando delante de las ancas
+  body.sym(6, 8, 0, 1, 2, 3, 'b');
+  body.sym(7, 8, 1, 1, 2, 3, 'c');
 
   // ================= CABEZA =================
-  // Más ancha que el cuerpo, con las aristas redondeadas.
-  const HX = 7, Y0 = 12, Y1 = 21, HZ = 5;
+  const HX = 6, Y0 = 12, Y1 = 21, HZ = 5;
   head.box(-HX, HX, Y0, Y1, -HZ, HZ, 'b');
+  // Aristas redondeadas
   for (let y = Y0; y <= Y1; y++) {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) head.del(sx * HX, y, sz * HZ);
   }
-  for (let x = -HX; x <= HX; x++) {
-    head.del(x, Y1, HZ).del(x, Y1, -HZ).del(x, Y0, HZ).del(x, Y0, -HZ);
-  }
-  for (let z = -HZ; z <= HZ; z++) {
-    head.del(HX, Y1, z).del(-HX, Y1, z).del(HX, Y0, z).del(-HX, Y0, z);
-  }
-  // Mofletes en la parte baja de los lados.
-  head.sym(8, 8, 13, 16, -2, 2, 'b');
+  for (let x = -HX; x <= HX; x++) head.del(x, Y1, HZ).del(x, Y1, -HZ).del(x, Y0, -HZ);
+  for (let z = -HZ; z <= HZ; z++) head.del(HX, Y1, z).del(-HX, Y1, z);
+  // Mofletes abultados en la parte baja de los lados
+  head.sym(7, 7, 13, 17, -2, 3, 'b');
 
-  // Orejas triangulares escalonadas, con cian en el borde interior y la punta.
-  // [y, x interior, x exterior, z trasera, z delantera]
+  // Orejas: triángulo con el lado exterior recto, escalonado por dentro,
+  // con un hueco interior y cian en los escalones y la punta.
+  // [y, x interior, x exterior]
   const ear = [
-    [22, 2, 7, -2, 1],
-    [23, 3, 7, -2, 1],
-    [24, 3, 6, -2, 0],
-    [25, 4, 6, -1, 0],
-    [26, 4, 6, -1, 0],
-    [27, 5, 6, -1, 0],
+    [22, 1, 6],
+    [23, 2, 6],
+    [24, 3, 6],
+    [25, 4, 6],
+    [26, 5, 6],
   ];
-  ear.forEach(([y, xa, xb, za, zb], i) => {
-    const top = i === ear.length - 1;
+  ear.forEach(([y, xa, xb], i) => {
     for (let x = xa; x <= xb; x++) {
-      for (let z = za; z <= zb; z++) {
-        const inner = z === zb && (x === xa || x === xa + 1) && !top && i > 0;
-        const c = inner || top ? 'c' : 'b';
+      for (let z = -3; z <= 0; z++) {
+        const front = z === 0;
+        // Hueco: la capa delantera se quita en el interior de la oreja
+        if (front && x > xa && x < xb && i < ear.length - 2) continue;
+        let c = 'b';
+        if (front && x === xa) c = 'c'; // escalones del borde interior
+        if (i === ear.length - 1 && x === xa && z >= -1) c = 'c'; // punta
         head.set(x, y, z, c).set(-x, y, z, c);
       }
     }
   });
 
-  // Hocico cian que sobresale, en dos bollitos con el surco en medio.
-  head.box(-2, 2, 13, 15, 6, 6, 'c');
-  head.box(-2, -1, 13, 14, 7, 7, 'c');
-  head.box(1, 2, 13, 14, 7, 7, 'c');
-  head.paint(0, 13, 6, 'b');
-  // Nariz negra arriba del hocico.
-  head.set(0, 15, 6, 'k').set(0, 15, 7, 'k').set(-1, 15, 7, 'k');
+  // Hocico cian de 2 de fondo, con la nariz negra arriba en el centro
+  head.box(-3, 3, 12, 14, 6, 6, 'c');
+  head.box(-2, -1, 12, 13, 7, 7, 'c');
+  head.box(1, 2, 12, 13, 7, 7, 'c');
+  head.paint(0, 12, 6, 'b');
+  head.set(0, 14, 7, 'k').paint(0, 14, 6, 'k').paint(0, 13, 6, 'k');
 
-  // Ojos 2x2 con brillo arriba a la izquierda.
-  // Se sacan de la cabeza para poder parpadear por separado.
+  // Ojos 2x2 con brillo blanco arriba a la izquierda
   for (const [xa, xb] of [[-4, -3], [3, 4]]) {
     for (let x = xa; x <= xb; x++) {
-      for (let y = 17; y <= 18; y++) {
+      for (let y = 16; y <= 17; y++) {
         head.del(x, y, HZ);
-        eyes.set(x, y, HZ, x === xa && y === 18 ? 'w' : 'k');
+        eyes.set(x, y, HZ, x === xa && y === 17 ? 'w' : 'k');
       }
     }
   }
 
-  // ================= COLA (enroscada en el suelo, lado derecho) =================
+  // ================= COLA =================
+  // Gruesa (2x2), sale de detrás y rodea el anca hasta delante, punta cian.
   const path = [
-    [6, -7],
-    [8, -6],
-    [8, -4],
-    [8, -2],
-    [8, 0],
-    [8, 2],
-    [7, 4],
-    [5, 5],
+    [7, -8],
+    [8, -7],
+    [9, -5],
+    [9, -3],
+    [9, -1],
+    [9, 1],
+    [9, 3],
+    [8, 4],
+    [6, 5],
   ];
-  path.forEach(([x, z], i) => {
-    const c = i >= path.length - 2 ? 'c' : 'b';
-    tail.box(x, x + 1, 0, 1, z, z + 1, c);
-  });
+  path.forEach(([x, z]) => tail.box(x, x + 1, 0, 1, z, z + 1, 'b'));
+  // Punta: los cubos superiores del final en cian
+  tail.box(6, 7, 1, 1, 5, 6, 'c');
+  tail.box(8, 9, 1, 1, 4, 5, 'c');
 
   return {
     body: body.surface(),
     head: head.surface(),
     eyes: eyes.surface(),
     tail: tail.surface(),
-    // Puntos de giro (coordenadas del modelo)
     pivots: {
       neck: [0, 11, 0],
-      eyes: [0, 17.5, 5],
-      tail: [6.5, 0.5, -6.5],
+      eyes: [0, 16.5, 5],
+      tail: [7.5, 0.5, -7.5],
     },
-    // Centro aproximado del modelo, para encuadrar
-    center: [0.5, 14, 0],
+    center: [0.5, 13, 0],
   };
 }
