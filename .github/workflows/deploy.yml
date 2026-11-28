@@ -1,0 +1,53 @@
+name: Build y publicar en la rama deploy
+
+# Cada push a main construye la web y deja el resultado (dist/) en la rama
+# "deploy". El VPS solo necesita hacer `git pull` de esa rama.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Publicar dist/ en la rama deploy
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          URL="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$URL" deploy >/dev/null 2>&1; then
+            git clone --depth=1 --branch deploy "$URL" /tmp/deploy
+          else
+            git init -q -b deploy /tmp/deploy
+            git -C /tmp/deploy remote add origin "$URL"
+          fi
+          rsync -a --delete --exclude='.git' dist/ /tmp/deploy/
+          cd /tmp/deploy
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Sin cambios que publicar"
+            exit 0
+          fi
+          git commit -q -m "Build ${GITHUB_SHA::7}"
+          git push origin deploy
