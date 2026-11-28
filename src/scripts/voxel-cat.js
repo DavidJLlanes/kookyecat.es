@@ -5,11 +5,11 @@ import { buildCat, PALETTE } from './voxel-cat-data.js';
 // ---- Parámetros de "sensación" (ajustables) ----
 const SPRING_K = 60; // fuerza con la que cada cubo vuelve a su sitio
 const SPRING_C = 9; // amortiguación (menos = más rebote)
-const PUSH_RADIUS = 5.5; // radio de influencia del cursor
+const PUSH_RADIUS = 4.5; // radio de influencia del cursor
 const PUSH_FORCE = 500; // cuánto se apartan los cubos
-const CAT_HEIGHT = 40; // alto (en cubos) que debe ocupar el gato en su zona
-const CAT_WIDTH = 32; // ancho (en cubos) que debe ocupar el gato en su zona
-const FACING = -0.3; // giro del cuerpo en reposo (ligeramente a la izquierda)
+const CAT_HEIGHT = 32; // alto (en cubos) que debe ocupar el gato en su zona
+const CAT_WIDTH = 26; // ancho (en cubos) que debe ocupar el gato en su zona
+const FACING = -0.5; // giro del cuerpo en reposo (ligeramente a la izquierda)
 
 function mulberry32(seed) {
   return function () {
@@ -52,8 +52,8 @@ export function mountCat(container, anchor = container) {
   camera.lookAt(0, 0, 0);
 
   // ---- Luces ----
-  scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x0b1226, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 2.4);
+  scene.add(new THREE.HemisphereLight(0xd6ecff, 0x0b1430, 1.35));
+  const key = new THREE.DirectionalLight(0xffffff, 2.9);
   key.position.set(30, 55, 45);
   scene.add(key);
   const rim = new THREE.DirectionalLight(0x38d0ff, 1.8);
@@ -101,17 +101,17 @@ export function mountCat(container, anchor = container) {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(36, 36),
+      new THREE.PlaneGeometry(28, 28),
       new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
     );
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.set(0.5, -0.49, -0.5);
+    shadow.position.set(0.5, -0.49, 0);
     root.add(shadow);
   }
 
   // ---- Cubos ----
-  const geo = new RoundedBoxGeometry(1, 1, 1, 2, 0.14);
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.0 });
+  const geo = new RoundedBoxGeometry(1, 1, 1, 2, 0.12);
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.0 });
   const rnd = mulberry32(20261128);
   const tmpColor = new THREE.Color();
 
@@ -319,7 +319,7 @@ export function mountCat(container, anchor = container) {
     const ppu = Math.max(1, Math.min(ar.height / CAT_HEIGHT, ar.width / CAT_WIDTH)); // píxeles por cubo
     const visibleH = h / ppu;
     const dist = clamp(visibleH / (2 * Math.tan((FOV * Math.PI) / 360)), 30, 600);
-    camera.position.set(0, 3, dist);
+    camera.position.set(0, dist * 0.2, dist * 0.98);
     camera.lookAt(0, 0, 0);
 
     // Desplaza la imagen para que el gato quede en el centro del ancla.
