@@ -196,7 +196,8 @@ export function mountCat(container, anchor = container, opts = {}) {
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      // En pantallas muy densas el antialiasing apenas se nota y cuesta mucho.
+      antialias: (window.devicePixelRatio || 1) < 2,
       alpha: true,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: still,
@@ -205,7 +206,10 @@ export function mountCat(container, anchor = container, opts = {}) {
     container.classList.add('no-webgl');
     return null;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Móvil: como mucho 1,5 píxeles por punto (la mitad de píxeles que a 2x,
+  // y el gato sigue viéndose nítido).
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse || small ? 1.5 : 2));
   // Si un shader no compila, se registra el motivo y se pasa a la imagen.
   let shaderFailed = false;
   renderer.debug.onShaderError = (gl, program, vs, fs) => {
@@ -592,7 +596,8 @@ export function mountCat(container, anchor = container, opts = {}) {
 
   // Punto del hueso de la cadera, en coordenadas del cuerpo (breathe).
   function hipsPoint(p, out) {
-    scene.updateMatrixWorld(true);
+    // Solo hace falta la cadena del cuerpo, no toda la escena.
+    chestBone.updateMatrixWorld(true);
     breatheInv.copy(breathe.matrixWorld).invert();
     out.set(p[0] - SPINE[0], p[1] - SPINE[1], p[2] - SPINE[2]);
     return out.applyMatrix4(hipsBone.matrixWorld).applyMatrix4(breatheInv);
@@ -1128,6 +1133,7 @@ export function mountCat(container, anchor = container, opts = {}) {
   for (const el of spotEls) if (el !== container) ro.observe(el);
   ro.observe(document.body);
   window.addEventListener('load', measure);
+  window.addEventListener('resize', measure, { passive: true });
   document.fonts?.ready.then(measure);
   resize();
 
@@ -1289,6 +1295,7 @@ export function mountCat(container, anchor = container, opts = {}) {
     running = false;
     cancelAnimationFrame(raf);
     window.removeEventListener('load', measure);
+    window.removeEventListener('resize', measure);
     document.documentElement.style.cursor = '';
     ro.disconnect();
     window.removeEventListener('pointermove', onWindowMove);

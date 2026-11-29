@@ -247,8 +247,19 @@ const ogImage = `${url}og.png`;
 
       const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      // ---- Scroll suave (rueda del ratón); en táctil se usa el nativo ----
-      const lenis = reduceMotion ? null : new Lenis({ autoRaf: false, anchors: true, lerp: 0.1 });
+      // ---- Scroll suave ----
+      // En táctil también lo lleva Lenis (syncTouch): así la página y el gato se
+      // mueven en el mismo fotograma y el gato no va a tirones respecto al texto.
+      const lenis = reduceMotion
+        ? null
+        : new Lenis({
+            autoRaf: false,
+            anchors: true,
+            lerp: 0.1,
+            syncTouch: true,
+            syncTouchLerp: 0.09,
+            touchInertiaExponent: 1.6,
+          });
 
       // ---- Efectos ligados al scroll (solo transform y opacity) ----
       const heroCopy = document.getElementById('hero-copy');
@@ -256,35 +267,52 @@ const ogImage = `${url}og.png`;
       const steps = document.getElementById('steps');
       const stepItems = steps ? [...steps.querySelectorAll('.step')] : [];
       let lastY = -1;
+      // Posición de cada paso dentro de la lista (se mide solo al cambiar el tamaño)
+      let stepOffsets = [];
+      const measureSteps = () => {
+        stepOffsets = stepItems.map((st) => st.offsetTop);
+      };
+      measureSteps();
+      new ResizeObserver(measureSteps).observe(document.body);
+      const activeSteps = stepItems.map(() => false);
+      let revealedAll = false;
+
       function scrollFx() {
         const y = window.scrollY;
         if (y === lastY) return;
         lastY = y;
-        const k = Math.min(1, y / (window.innerHeight * (window.innerWidth <= 800 ? 0.35 : 0.7)));
-        if (heroCopy && !reduceMotion) {
+        const vh = window.innerHeight;
+        const left = document.documentElement.scrollHeight - vh - y;
+        // Lecturas antes que escrituras: así no se fuerza el cálculo del diseño.
+        const r = steps ? steps.getBoundingClientRect() : null;
+
+        const k = Math.min(1, y / (vh * (window.innerWidth <= 800 ? 0.35 : 0.7)));
+        if (heroCopy && !reduceMotion && k < 1.01) {
           heroCopy.style.transform = `translate3d(0, ${(-y * 0.18).toFixed(1)}px, 0)`;
           heroCopy.style.opacity = String(1 - k);
         }
         if (cue) cue.style.opacity = String(Math.max(0, 1 - y / 120));
 
-        // Al llegar al fondo, aparece lo que quede por aparecer
-        if (document.documentElement.scrollHeight - window.innerHeight - y < 4) {
-          for (const el of document.querySelectorAll('.reveal:not(.is-in)')) el.classList.add('is-in');
+        // Línea del proceso: se rellena con el scroll y enciende cada paso.
+        // La línea de lectura baja hasta el final de la pantalla al llegar al
+        // fondo de la página, para que también se enciendan los últimos pasos.
+        if (r && r.bottom > -vh && r.top < vh * 2) {
+          const line = vh * 0.62 + Math.max(0, 1 - left / (vh * 0.4)) * vh * 0.36;
+          const p = Math.min(1, Math.max(0, (line - r.top) / r.height));
+          steps.style.setProperty('--progress', p.toFixed(4));
+          stepItems.forEach((st, i) => {
+            const on = r.top + stepOffsets[i] + 10 < line;
+            if (on !== activeSteps[i]) {
+              activeSteps[i] = on;
+              st.classList.toggle('is-active', on);
+            }
+          });
         }
 
-        // Línea del proceso: se rellena con el scroll y enciende cada paso
-        if (steps) {
-          // La línea de lectura baja hasta el final de la pantalla al llegar
-          // al fondo de la página, para que también se enciendan los últimos pasos.
-          const vh = window.innerHeight;
-          const left = document.documentElement.scrollHeight - vh - y;
-          const line = vh * 0.62 + Math.max(0, 1 - left / (vh * 0.4)) * vh * 0.36;
-          const r = steps.getBoundingClientRect();
-          const k = Math.min(1, Math.max(0, (line - r.top) / r.height));
-          steps.style.setProperty('--progress', k.toFixed(4));
-          for (const st of stepItems) {
-            st.classList.toggle('is-active', st.getBoundingClientRect().top + 10 < line);
-          }
+        // Al llegar al fondo, aparece lo que quede por aparecer
+        if (!revealedAll && left < 4) {
+          revealedAll = true;
+          for (const el of document.querySelectorAll('.reveal:not(.is-in)')) el.classList.add('is-in');
         }
       }
 
