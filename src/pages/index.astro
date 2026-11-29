@@ -122,6 +122,73 @@ const ogImage = `${url}og.png`;
 
         <div class="spot" data-cat-spot data-cat-facing="-0.55" aria-hidden="true"></div>
       </section>
+
+      <section class="section work" id="proyectos" aria-labelledby="proyectos-title">
+        <div class="spot" data-cat-spot data-cat-facing="0.55" aria-hidden="true"></div>
+
+        <div class="section-copy">
+          <p class="eyebrow reveal">03 · Proyectos</p>
+          <h2 id="proyectos-title" class="reveal" style="--d: 1">Webs que ya están funcionando</h2>
+          <p class="lead reveal" style="--d: 2">
+            Algunos proyectos propios, del diseño al código. Ábrelos y compruébalo tú mismo.
+          </p>
+
+          <ul class="projects" id="projects">
+            <li class="reveal" style="--d: 3">
+              <a class="project" href="https://creotuweb.net/" target="_blank" rel="noopener">
+                <span class="project-num">01</span>
+                <span class="project-main">
+                  <span class="project-name">Creo Tu Web</span>
+                  <span class="project-desc">Web de diseñador freelance en León: webs a medida y SEO para negocios locales.</span>
+                </span>
+                <span class="project-meta">
+                  <span class="project-tag">Web profesional · SEO</span>
+                  <span class="project-domain">creotuweb.net <span class="project-arrow" aria-hidden="true">↗</span></span>
+                </span>
+              </a>
+            </li>
+            <li class="reveal" style="--d: 4">
+              <a class="project" href="https://realify.es/" target="_blank" rel="noopener">
+                <span class="project-num">02</span>
+                <span class="project-main">
+                  <span class="project-name">Realify</span>
+                  <span class="project-desc">Editor de fotos online que da a las imágenes hechas con IA el aspecto de una foto real: ruido de sensor, óptica y compresión.</span>
+                </span>
+                <span class="project-meta">
+                  <span class="project-tag">Aplicación web</span>
+                  <span class="project-domain">realify.es <span class="project-arrow" aria-hidden="true">↗</span></span>
+                </span>
+              </a>
+            </li>
+            <li class="reveal" style="--d: 5">
+              <a class="project" href="https://davidjimenezllanes.es/" target="_blank" rel="noopener">
+                <span class="project-num">03</span>
+                <span class="project-main">
+                  <span class="project-name">Fotos de León</span>
+                  <span class="project-desc">Galería de fotografía y portfolio, diseñada y programada desde cero.</span>
+                </span>
+                <span class="project-meta">
+                  <span class="project-tag">Galería · Portfolio</span>
+                  <span class="project-domain">davidjimenezllanes.es <span class="project-arrow" aria-hidden="true">↗</span></span>
+                </span>
+              </a>
+            </li>
+            <li class="reveal" style="--d: 6">
+              <a class="project" href="https://kookyecat.dev/" target="_blank" rel="noopener">
+                <span class="project-num">04</span>
+                <span class="project-main">
+                  <span class="project-name">Kookye Cat</span>
+                  <span class="project-desc">Apps Android con identidad propia: negro puro, azul eléctrico y vóxeles.</span>
+                </span>
+                <span class="project-meta">
+                  <span class="project-tag">Apps · Marca</span>
+                  <span class="project-domain">kookyecat.dev <span class="project-arrow" aria-hidden="true">↗</span></span>
+                </span>
+              </a>
+            </li>
+          </ul>
+        </div>
+      </section>
     </main>
 
     <script>
@@ -230,6 +297,15 @@ const ogImage = `${url}og.png`;
         if (!destroy) showFallback(); // sin WebGL: imagen estática
       } else {
         startOwnLoop();
+      }
+
+      // ---- Proyectos: un foco de luz sigue al cursor dentro de cada fila ----
+      for (const a of document.querySelectorAll('.project')) {
+        a.addEventListener('pointermove', (e) => {
+          const r = a.getBoundingClientRect();
+          a.style.setProperty('--mx', `${e.clientX - r.left}px`);
+          a.style.setProperty('--my', `${e.clientY - r.top}px`);
+        });
       }
 
       // ---- Aparición del contenido al entrar en pantalla ----
@@ -622,6 +698,130 @@ const ogImage = `${url}og.png`;
         color: var(--muted);
       }
 
+      /* Proyectos: el gato a la izquierda, la lista a la derecha */
+      .work {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .projects {
+        list-style: none;
+        margin: clamp(2.2rem, 5vh, 3.5rem) 0 0;
+        padding: 0;
+      }
+      .projects li {
+        position: relative;
+      }
+      /* Separadores que se dibujan al aparecer */
+      .projects li::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 1px;
+        background: linear-gradient(90deg, var(--cyan), var(--line) 45%);
+        transform: scaleX(0);
+        transform-origin: left;
+        transition: transform 1.2s var(--ease);
+        transition-delay: calc(var(--d, 0) * 90ms + 150ms);
+      }
+      .projects li.is-in::before {
+        transform: scaleX(1);
+      }
+      .project {
+        --mx: 50%;
+        --my: 50%;
+        position: relative;
+        display: grid;
+        grid-template-columns: 2.2rem minmax(0, 1fr) auto;
+        gap: 0.4rem 1rem;
+        align-items: start;
+        padding: 1.4rem 1rem 1.4rem 0.4rem;
+        color: inherit;
+        text-decoration: none;
+        border-radius: 14px;
+        isolation: isolate;
+        outline: none;
+      }
+      /* Foco que sigue al cursor */
+      .project::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        background: radial-gradient(
+          280px circle at var(--mx) var(--my),
+          rgba(25, 198, 255, 0.12),
+          rgba(14, 107, 240, 0.05) 45%,
+          transparent 70%
+        );
+        opacity: 0;
+        transition: opacity 0.4s ease;
+      }
+      .project:hover::after,
+      .project:focus-visible::after {
+        opacity: 1;
+      }
+      .project:focus-visible {
+        box-shadow: 0 0 0 1px rgba(25, 198, 255, 0.5);
+      }
+      .project-num {
+        padding-top: 0.45rem;
+        font-size: 0.75rem;
+        letter-spacing: 0.18em;
+        color: var(--cyan);
+        font-variant-numeric: tabular-nums;
+      }
+      .project-main {
+        display: grid;
+        gap: 0.45rem;
+      }
+      .project-name {
+        font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        line-height: 1.1;
+        transition:
+          transform 0.6s var(--ease),
+          color 0.4s ease;
+      }
+      .project:hover .project-name,
+      .project:focus-visible .project-name {
+        transform: translate3d(0.4rem, 0, 0);
+        color: #9fd8ff;
+      }
+      .project-desc {
+        max-width: 44ch;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .project-meta {
+        display: grid;
+        justify-items: end;
+        gap: 0.5rem;
+        padding-top: 0.45rem;
+        text-align: right;
+      }
+      .project-tag {
+        font-size: 0.72rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .project-domain {
+        font-size: 0.85rem;
+        color: var(--cyan);
+        white-space: nowrap;
+      }
+      .project-arrow {
+        display: inline-block;
+        transition: transform 0.5s var(--ease);
+      }
+      .project:hover .project-arrow,
+      .project:focus-visible .project-arrow {
+        transform: translate3d(3px, -3px, 0);
+      }
+
       /* ---- Aparición al hacer scroll ---- */
       .js .reveal {
         opacity: 0;
@@ -675,6 +875,23 @@ const ogImage = `${url}og.png`;
           justify-self: end;
           order: -1;
         }
+        .work .spot {
+          justify-self: start;
+        }
+        .project {
+          grid-template-columns: 1.8rem minmax(0, 1fr);
+          padding-right: 0.4rem;
+        }
+        .project-meta {
+          grid-column: 2;
+          justify-items: start;
+          text-align: left;
+          padding-top: 0.2rem;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.4rem 1rem;
+        }
         .services-list {
           grid-template-columns: 1fr;
           gap: 1.8rem;
@@ -686,8 +903,10 @@ const ogImage = `${url}og.png`;
         .scroll-cue::after {
           animation: none;
         }
-        .js .reveal {
-          transform: none;
+        .js .reveal,
+        .project-name,
+        .project-arrow {
+          transform: none !important;
           transition: opacity 0.6s ease;
         }
       }
