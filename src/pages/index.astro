@@ -1,6 +1,6 @@
 ---
 const title = 'Kookye Cat';
-const description = 'Un gato hecho de cubos que te sigue con la mirada. Pruébalo: mueve el ratón y haz clic.';
+const description = 'Diseño web a medida, rápido e interactivo. Webs que se recuerdan, como este gato hecho de cubos.';
 const url = 'https://kookyecat.es/';
 const ogImage = `${url}og.png`;
 ---
@@ -15,6 +15,7 @@ const ogImage = `${url}og.png`;
     <link rel="canonical" href={url} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="theme-color" content="#060913" />
+    <script is:inline>document.documentElement.classList.add('js');</script>
 
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
@@ -25,34 +26,116 @@ const ogImage = `${url}og.png`;
   </head>
 
   <body>
-    <main class="hero">
-      <div class="stage-bg" id="cat-bg" aria-hidden="true"></div>
+    <!-- Capa fija donde vive el gato: cruza de sección en sección con el scroll -->
+    <div class="cat-layer" id="cat-bg" aria-hidden="true">
+      <div class="cat-glow" id="cat-glow"></div>
+    </div>
 
-      <section class="copy">
-        <p class="eyebrow">kookyecat.es</p>
-        <h1>Kookye Cat</h1>
-        <p class="lead">Un gato hecho de cubos. Acércate: te está mirando.</p>
-        <p class="hint" id="hint">Mueve el ratón · Haz clic</p>
-        <button class="replay" id="replay" type="button" hidden>↻ Volver a verlo llegar</button>
+    <main>
+      <section class="hero">
+        <div class="copy" id="hero-copy">
+          <p class="eyebrow">kookyecat.es</p>
+          <h1>Kookye Cat</h1>
+          <p class="lead">Un gato hecho de cubos. Acércate: te está mirando.</p>
+          <p class="hint" id="hint">Mueve el ratón · Haz clic</p>
+          <button class="replay" id="replay" type="button" hidden>↻ Volver a verlo llegar</button>
+        </div>
+
+        <div
+          id="cat-stage"
+          class="stage"
+          role="img"
+          aria-label="Kookye Cat, un gato azul hecho de cubos, que sigue el cursor con la mirada"
+        >
+          <noscript><img src="/kookye-cat.webp" alt="Kookye Cat, un gato azul hecho de cubos" /></noscript>
+        </div>
+
+        <a class="scroll-cue" href="#servicios"><span>Desliza</span></a>
       </section>
 
-      <div
-        id="cat-stage"
-        class="stage"
-        role="img"
-        aria-label="Kookye Cat, un gato azul hecho de cubos, que sigue el cursor con la mirada"
-      >
-        <noscript><img src="/kookye-cat.webp" alt="Kookye Cat, un gato azul hecho de cubos" /></noscript>
-      </div>
+      <section class="section services" id="servicios" aria-labelledby="servicios-title">
+        <div class="spot" data-cat-spot data-cat-facing="0.55" aria-hidden="true"></div>
+
+        <div class="section-copy">
+          <p class="eyebrow reveal">01 · Servicios</p>
+          <h2 id="servicios-title" class="reveal" style="--d: 1">Diseño webs que no pasan desapercibidas</h2>
+          <p class="lead reveal" style="--d: 2">
+            Webs a medida, rápidas y pensadas para que quien llega se quede, entienda lo que haces y te escriba.
+          </p>
+
+          <ul class="services-list">
+            <li class="service reveal" style="--d: 3">
+              <span class="service-num">01</span>
+              <h3>Diseño a medida</h3>
+              <p>Nada de plantillas. Una identidad visual propia, hecha para tu marca y para tu público.</p>
+            </li>
+            <li class="service reveal" style="--d: 4">
+              <span class="service-num">02</span>
+              <h3>Rápidas de verdad</h3>
+              <p>Código ligero y moderno. Páginas que cargan al instante, también en el móvil.</p>
+            </li>
+            <li class="service reveal" style="--d: 5">
+              <span class="service-num">03</span>
+              <h3>Preparadas para Google</h3>
+              <p>Estructura, contenidos y rendimiento cuidados desde el primer día para que te encuentren.</p>
+            </li>
+            <li class="service reveal" style="--d: 6">
+              <span class="service-num">04</span>
+              <h3>Experiencias interactivas</h3>
+              <p>Animación, 3D y detalles que hacen que tu web se recuerde. Como este gato.</p>
+            </li>
+          </ul>
+        </div>
+      </section>
     </main>
 
     <script>
+      import Lenis from 'lenis';
+      import 'lenis/dist/lenis.css';
       import { mountCat } from '../scripts/voxel-cat.js';
 
+      const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // ---- Scroll suave (rueda del ratón); en táctil se usa el nativo ----
+      const lenis = reduceMotion ? null : new Lenis({ autoRaf: false, anchors: true, lerp: 0.1 });
+
+      // ---- Efectos ligados al scroll (solo transform y opacity) ----
+      const heroCopy = document.getElementById('hero-copy');
+      const cue = document.querySelector('.scroll-cue');
+      let lastY = -1;
+      function scrollFx() {
+        const y = window.scrollY;
+        if (y === lastY) return;
+        lastY = y;
+        const k = Math.min(1, y / (window.innerHeight * (window.innerWidth <= 800 ? 0.35 : 0.7)));
+        if (heroCopy && !reduceMotion) {
+          heroCopy.style.transform = `translate3d(0, ${(-y * 0.18).toFixed(1)}px, 0)`;
+          heroCopy.style.opacity = String(1 - k);
+        }
+        if (cue) cue.style.opacity = String(Math.max(0, 1 - y / 120));
+      }
+
+      // Bucle propio solo si el 3D no está funcionando
+      let ownLoop = false;
+      function startOwnLoop() {
+        if (ownLoop) return;
+        ownLoop = true;
+        const loop = (now) => {
+          lenis?.raf(now);
+          scrollFx();
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      }
+
+      // ---- El gato ----
       const bg = document.getElementById('cat-bg');
       const stage = document.getElementById('cat-stage');
+      const glow = document.getElementById('cat-glow');
       if (bg && stage) {
+        const spots = [stage, ...document.querySelectorAll('[data-cat-spot]')];
         const showFallback = () => {
+          startOwnLoop();
           if (stage.querySelector('img')) return;
           bg.style.display = 'none';
           const img = document.createElement('img');
@@ -62,7 +145,17 @@ const ogImage = `${url}og.png`;
         };
         let destroy = null;
         try {
-          destroy = mountCat(bg, stage);
+          destroy = mountCat(bg, stage, {
+            spots,
+            onFrame: (now) => {
+              lenis?.raf(now);
+              scrollFx();
+            },
+            // El halo azul acompaña al gato
+            onMove: (x, y, ppu) => {
+              if (glow) glow.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${(ppu / 26).toFixed(3)})`;
+            },
+          });
         } catch (err) {
           console.error('[kookye-cat] no se pudo iniciar el 3D:', err);
         }
@@ -76,14 +169,30 @@ const ogImage = `${url}og.png`;
         }, 5000);
         const replay = document.getElementById('replay');
         bg.addEventListener('cat:ready', () => {
-          if (replay && bg.__replay && !matchMedia('(prefers-reduced-motion: reduce)').matches) replay.hidden = false;
+          if (replay && bg.__replay && !reduceMotion) replay.hidden = false;
         });
         replay?.addEventListener('click', () => {
           replay.hidden = true;
           bg.__replay?.();
         });
         if (!destroy) showFallback(); // sin WebGL: imagen estática
+      } else {
+        startOwnLoop();
       }
+
+      // ---- Aparición del contenido al entrar en pantalla ----
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            if (e.isIntersecting) {
+              e.target.classList.add('is-in');
+              io.unobserve(e.target);
+            }
+          }
+        },
+        { rootMargin: '0px 0px -12% 0px', threshold: 0.1 },
+      );
+      document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
 
       window.addEventListener(
         'pointerdown',
@@ -99,6 +208,9 @@ const ogImage = `${url}og.png`;
         --muted: #8fa3c4;
         --blue: #0e6bf0;
         --cyan: #19c6ff;
+        --line: rgba(143, 163, 196, 0.18);
+        --ease: cubic-bezier(0.16, 1, 0.3, 1);
+        --pad: clamp(1.25rem, 4vw, 4rem);
       }
       * {
         box-sizing: border-box;
@@ -106,35 +218,54 @@ const ogImage = `${url}og.png`;
       html,
       body {
         margin: 0;
-        min-height: 100%;
         background: var(--bg);
         color: var(--text);
         font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      body {
-        background:
-          radial-gradient(60% 55% at 72% 48%, rgba(14, 107, 240, 0.22), transparent 70%),
-          radial-gradient(40% 40% at 18% 90%, rgba(25, 198, 255, 0.08), transparent 70%),
-          var(--bg);
-      }
-
-      .hero {
-        position: relative;
-        overflow: hidden;
-        min-height: 100svh;
-        display: grid;
-        grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-        align-items: center;
-        gap: 2rem;
-        padding: clamp(1.25rem, 4vw, 4rem);
-        max-width: 1400px;
-        margin: 0 auto;
-      }
-
-      .copy {
+      main {
         position: relative;
         z-index: 1;
       }
+
+      /* ---- Capa del gato ---- */
+      .cat-layer {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100lvh;
+        z-index: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .cat-layer canvas {
+        position: relative;
+      }
+      /* Halo que sigue al gato */
+      .cat-glow {
+        position: absolute;
+        left: -480px;
+        top: -480px;
+        width: 960px;
+        height: 960px;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(14, 107, 240, 0.26), rgba(14, 107, 240, 0.08) 55%, transparent);
+        will-change: transform;
+        transform: translate3d(70vw, 50vh, 0);
+      }
+      /* El gato aparece desde la oscuridad del fondo, sin cortes en el borde.
+         Es una capa encima y no una máscara: Safari no dibuja bien los
+         lienzos WebGL con máscara CSS. */
+      .cat-layer::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 8%;
+        background: linear-gradient(to bottom, var(--bg), rgba(6, 9, 19, 0));
+      }
+
+      /* ---- Tipografía común ---- */
       .eyebrow {
         margin: 0 0 1rem;
         font-size: 0.85rem;
@@ -142,23 +273,53 @@ const ogImage = `${url}og.png`;
         text-transform: uppercase;
         color: var(--cyan);
       }
-      h1 {
+      h1,
+      h2 {
         margin: 0;
-        font-size: clamp(3rem, 9vw, 7rem);
-        line-height: 0.95;
-        letter-spacing: -0.03em;
         font-weight: 800;
         background: linear-gradient(180deg, #ffffff 10%, #9fd8ff 100%);
         -webkit-background-clip: text;
         background-clip: text;
         color: transparent;
       }
+      h1 {
+        font-size: clamp(3rem, 9vw, 7rem);
+        line-height: 0.95;
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        font-size: clamp(2.1rem, 4.6vw, 4rem);
+        line-height: 1.02;
+        letter-spacing: -0.025em;
+        max-width: 18ch;
+        padding-bottom: 0.08em;
+        text-wrap: balance;
+      }
       .lead {
         margin: 1.4rem 0 0;
-        max-width: 28ch;
-        font-size: clamp(1.05rem, 2vw, 1.35rem);
+        max-width: 34ch;
+        font-size: clamp(1.05rem, 2vw, 1.3rem);
         line-height: 1.5;
         color: var(--muted);
+      }
+
+      /* ---- Hero ---- */
+      .hero {
+        position: relative;
+        min-height: 100svh;
+        display: grid;
+        grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+        align-items: center;
+        gap: 2rem;
+        padding: var(--pad);
+        max-width: 1400px;
+        margin: 0 auto;
+      }
+      .copy {
+        will-change: transform, opacity;
+      }
+      .hero .lead {
+        max-width: 28ch;
       }
       .hint {
         margin: 2.2rem 0 0;
@@ -177,6 +338,9 @@ const ogImage = `${url}og.png`;
         background: var(--cyan);
         border-radius: 2px;
         animation: pulse 1.8s ease-in-out infinite;
+      }
+      .hint.is-hidden {
+        opacity: 0;
       }
       .replay {
         display: block;
@@ -203,48 +367,146 @@ const ogImage = `${url}og.png`;
         visibility: hidden;
         pointer-events: none;
       }
-      .hint.is-hidden {
-        opacity: 0;
-      }
       @keyframes pulse {
         50% {
           transform: scale(1.5);
           opacity: 0.5;
         }
       }
-
-      /* Capa a pantalla completa donde se dibujan los cubos */
-      .stage-bg {
-        position: absolute;
-        inset: 0;
-        z-index: 0;
-        pointer-events: none;
-      }
-      /* El gato aparece desde la oscuridad del fondo, sin cortes en el borde.
-         Es una capa encima y no una máscara: Safari no dibuja bien los
-         lienzos WebGL con máscara CSS. */
-      .hero::after {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto 0;
-        height: 8%;
-        z-index: 0;
-        pointer-events: none;
-        background: linear-gradient(to bottom, var(--bg), rgba(6, 9, 19, 0));
-      }
-      /* Zona donde se coloca el gato (también recibe los clics) */
+      /* Zona donde se sienta el gato en la portada */
       .stage {
         position: relative;
-        z-index: 1;
         width: 100%;
         height: clamp(380px, 82svh, 900px);
-        cursor: pointer;
       }
       .stage img {
         display: block;
         width: min(100%, 560px);
         height: auto;
         margin: 0 auto;
+      }
+      .scroll-cue {
+        position: absolute;
+        left: 50%;
+        bottom: clamp(1rem, 3vh, 2rem);
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.6rem;
+        font-size: 0.72rem;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      .scroll-cue::after {
+        content: '';
+        width: 1px;
+        height: 42px;
+        background: linear-gradient(var(--cyan), transparent);
+        transform-origin: top;
+        animation: cue 2s var(--ease) infinite;
+      }
+      @keyframes cue {
+        0% {
+          transform: scaleY(0);
+        }
+        50% {
+          transform: scaleY(1);
+          transform-origin: top;
+        }
+        51% {
+          transform-origin: bottom;
+        }
+        100% {
+          transform: scaleY(0);
+          transform-origin: bottom;
+        }
+      }
+
+      /* ---- Secciones ---- */
+      .section {
+        position: relative;
+        min-height: 100svh;
+        display: grid;
+        align-items: center;
+        gap: clamp(2rem, 5vw, 5rem);
+        padding: clamp(5rem, 12vh, 9rem) var(--pad);
+        max-width: 1400px;
+        margin: 0 auto;
+      }
+      .spot {
+        width: 100%;
+        height: clamp(360px, 70svh, 780px);
+      }
+
+      /* Servicios: el gato a la izquierda, el contenido a la derecha */
+      .services {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .services-list {
+        list-style: none;
+        margin: clamp(2.2rem, 5vh, 3.5rem) 0 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2.2rem 2rem;
+      }
+      .service {
+        position: relative;
+        padding-top: 1.3rem;
+      }
+      /* Línea superior que se dibuja al aparecer */
+      .service::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 1px;
+        background: linear-gradient(90deg, var(--cyan), var(--line) 45%);
+        transform: scaleX(0);
+        transform-origin: left;
+        transition: transform 1.2s var(--ease);
+        transition-delay: calc(var(--d, 0) * 90ms + 150ms);
+      }
+      .service.is-in::before {
+        transform: scaleX(1);
+      }
+      .service-num {
+        display: block;
+        font-size: 0.75rem;
+        letter-spacing: 0.18em;
+        color: var(--cyan);
+        font-variant-numeric: tabular-nums;
+      }
+      .service h3 {
+        margin: 0.7rem 0 0.5rem;
+        font-size: 1.15rem;
+        letter-spacing: -0.01em;
+        transition: color 0.3s ease;
+      }
+      .service p {
+        margin: 0;
+        font-size: 0.97rem;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      .service:hover h3 {
+        color: #9fd8ff;
+      }
+
+      /* ---- Aparición al hacer scroll ---- */
+      .js .reveal {
+        opacity: 0;
+        transform: translate3d(0, 28px, 0);
+        transition:
+          opacity 0.9s var(--ease),
+          transform 1.1s var(--ease);
+        transition-delay: calc(var(--d, 0) * 90ms);
+      }
+      .js .reveal.is-in {
+        opacity: 1;
+        transform: none;
       }
 
       @media (max-width: 800px) {
@@ -262,15 +524,40 @@ const ogImage = `${url}og.png`;
         .copy {
           text-align: center;
         }
-        .lead,
+        .hero .lead,
         .replay {
           margin-inline: auto;
+        }
+        .scroll-cue {
+          display: none;
+        }
+        .section {
+          grid-template-columns: 1fr;
+          align-content: start;
+          gap: 1.5rem;
+          padding-top: 3rem;
+        }
+        .spot {
+          width: 70%;
+          height: clamp(240px, 38svh, 380px);
+        }
+        .services .spot {
+          justify-self: start;
+        }
+        .services-list {
+          grid-template-columns: 1fr;
+          gap: 1.8rem;
         }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .hint::before {
+        .hint::before,
+        .scroll-cue::after {
           animation: none;
+        }
+        .js .reveal {
+          transform: none;
+          transition: opacity 0.6s ease;
         }
       }
     </style>

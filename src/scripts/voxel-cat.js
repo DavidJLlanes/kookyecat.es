@@ -24,6 +24,11 @@ const STAND_PITCH = Math.PI / 2; // de pie, la columna va horizontal: el tronco 
 const STAND_SHIFT = -3; // de pie, el cuerpo va más atrás: hombros sobre las patas delanteras
 const STAND_LIFT = 0.8; // de pie, el cuerpo va algo más alto
 const SIT_FLEX = 0.32; // al sentarse la columna se curva y la grupa se mete debajo (rad)
+// Recorrido con el scroll
+const STAND_UP_TIME = 0.38; // segundos en levantarse
+const SIT_DOWN_TIME = 1.05; // segundos en sentarse
+const MAX_SPEED = 52; // velocidad máxima al trotar, en cubos por segundo
+const FOLLOW = 6; // con qué ganas persigue su sitio (más = más rápido)
 const PUSH_RADIUS = 4.5; // radio de influencia del cursor (en cubos)
 const PUSH_FORCE = 500; // cuánto se apartan los cubos
 
@@ -215,7 +220,7 @@ export function mountCat(container, anchor = container, opts = {}) {
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const canvas = renderer.domElement;
   canvas.style.cssText = 'display:block;width:100%;height:100%;pointer-events:none;';
   container.appendChild(canvas);
@@ -560,6 +565,15 @@ export function mountCat(container, anchor = container, opts = {}) {
   const span = (k, a, b) => clamp((k - a) / (b - a), 0, 1);
 
   let introState = intro ? 'walk' : 'done';
+  let restFacing = facing; // hacia dónde mira sentado (depende de la parada)
+  // Recorrido con el scroll: standK 0 sentado, 1 de pie.
+  let standK = 0;
+  let moveV = 0; // cubos por segundo (en pantalla, + derecha)
+  let heading = 0;
+  let headingTarget = 0;
+  let wantAt = -10;
+  let seated = true;
+  let gaitPhase = 0;
   let introStart = 0;
   const keyOffset = key.position.clone();
   const hipW = new THREE.Vector3();
@@ -709,7 +723,7 @@ export function mountCat(container, anchor = container, opts = {}) {
       poseTail(1, t, k);
       // Gira hacia su pose de reposo mientras se sienta
       const turn = easeInOut(span(k, 0.15, 0.9));
-      pivot.rotation.y = walkEndYaw + (facing - walkEndYaw) * turn;
+      pivot.rotation.y = walkEndYaw + (restFacing - walkEndYaw) * turn;
       yaw = pivot.rotation.y;
 
       if (k >= 1) finishIntro();
@@ -722,6 +736,13 @@ export function mountCat(container, anchor = container, opts = {}) {
   // Deja el esqueleto exactamente en la pose sentada.
   function finishIntro() {
     introState = 'done';
+    seatPose();
+    container.dispatchEvent(new CustomEvent('cat:ready'));
+  }
+  function seatPose() {
+    seated = true;
+    standK = 0;
+    moveV = 0;
     poseSpine(0, 0, 0, 0);
     headGroup.rotation.set(0, 0, 0);
     for (const side of ['r', 'l']) {
@@ -732,16 +753,15 @@ export function mountCat(container, anchor = container, opts = {}) {
     }
     poseTail(0, 0);
     pivot.position.set(0, 0, 0);
-    pivot.rotation.y = facing;
-    yaw = facing;
+    chestBone.rotation.z = 0;
+    pivot.rotation.y = restFacing;
+    yaw = restFacing;
     key.position.copy(keyOffset);
     key.target.position.set(0, 0, 0);
-    container.dispatchEvent(new CustomEvent('cat:ready'));
   }
 
   // Volver a ver la entrada
-  function replayIntro() {
-    if (!intro) return;
+  function resetCubes() {
     for (const p of partList) {
       p.off.fill(0);
       p.vel.fill(0);
@@ -754,6 +774,11 @@ export function mountCat(container, anchor = container, opts = {}) {
       }
       p.mesh.instanceMatrix.needsUpdate = true;
     }
+  }
+  function replayIntro() {
+    if (!intro) return;
+    resetCubes();
+    seatPose();
     hindLegs.r.visible = hindLegs.l.visible = true;
     headGroup.rotation.set(0, 0, 0);
     eyesGroup.scale.y = 1;
@@ -761,6 +786,92 @@ export function mountCat(container, anchor = container, opts = {}) {
     tailGroup.rotation.set(0, 0, 0);
     introStart = performance.now() / 1000 - t0;
     introState = 'walk';
+  }
+
+  // ---- Recorrido con el scroll ----
+  // El gato persigue su sitio en pantalla: si está lejos se levanta, trota
+  // hasta allí (las patas avanzan según la distancia recorrida, sin
+  // resbalar) y al llegar se sienta mirando hacia el contenido.
+  function updateTravel(t, dt, tgt) {
+    catY = tgt.y;
+    catPpu = tgt.ppu;
+    restFacing = tgt.facing;
+    if (settled) {
+      catX = damp(catX, tgt.x, 5, dt);
+      return;
+    }
+    const err = (tgt.x - catX) / catPpu; // en cubos
+    if (Math.abs(err) > 0.6) wantAt = t;
+    const go = t - wantAt < 0.2;
+    if (go && seated) {
+      seated = false;
+      resetCubes();
+      hindLegs.r.visible = hindLegs.l.visible = true;
+      eyesGroup.scale.y = 1;
+      breathe.scale.y = 1;
+      tailGroup.rotation.y = 0;
+      blinkStart = -1;
+      headingTarget = heading = Math.atan2(Math.sign(err), 0.35);
+    }
+    if (seated) return;
+    standK = clamp(standK + (go ? dt / STAND_UP_TIME : -dt / SIT_DOWN_TIME), 0, 1);
+    // Solo echa a andar cuando ya está casi de pie
+    const gate = span(standK, 0.55, 1);
+    moveV = damp(moveV, clamp(err * FOLLOW, -MAX_SPEED, MAX_SPEED) * gate, 10, dt);
+    catX += moveV * dt * catPpu;
+    gaitPhase += (Math.abs(moveV) * dt * Math.PI * 2) / STRIDE;
+    if (Math.abs(moveV) > 1.5) headingTarget = Math.atan2(Math.sign(moveV), 0.35);
+    heading = damp(heading, headingTarget, 6, dt);
+    if (standK <= 0) seatPose();
+    else poseWalk(t, dt);
+  }
+
+  // Mezcla entre caminar (standK 1) y sentado (0), con los mismos tiempos
+  // escalonados que la entrada: al sentarse primero se plantan las
+  // delanteras, luego llegan las traseras y baja la grupa; al levantarse,
+  // lo mismo al revés.
+  function poseWalk(t, dt) {
+    const k = 1 - standK;
+    const gait = clamp(Math.abs(moveV) / 10, 0, 1);
+    const ph0 = gaitPhase;
+    const A = (STRIDE / (2 * Math.PI)) * gait;
+    const straight = 1 - span(k, 0, 0.12);
+    const bob = Math.abs(Math.cos(ph0)) * 0.3 * gait;
+    const pk = span(k, 0.1, 0.88);
+    poseSpine(
+      1 - easeInOut(pk),
+      Math.sin(Math.PI * pk) * (1 - pk * 0.3),
+      STAND_LIFT * (1 - easeInOut(span(k, 0.1, 0.55))) + bob,
+      STAND_SHIFT * (1 - easeInOut(span(k, 0.15, 0.85))),
+    );
+    chestBone.rotation.z = Math.sin(ph0) * 0.03 * gait;
+    headGroup.rotation.y = damp(headGroup.rotation.y, Math.sin(ph0 * 0.5) * 0.05 * gait, 6, dt);
+    headGroup.rotation.z = damp(headGroup.rotation.z, 0, 6, dt);
+    for (const [side, ph] of [['r', ph0], ['l', ph0 + Math.PI]]) {
+      const g = legGroups[side];
+      g.rotation.x = Math.asin(clamp((A * Math.sin(ph)) / 5, -1, 1)) * straight;
+      g.position.y = FLEG[side][1] + Math.max(0, -Math.cos(ph)) * 0.9 * gait * straight;
+    }
+    for (const [side, ph, a0] of [['r', ph0 + Math.PI, 0.18], ['l', ph0, 0.26]]) {
+      hipsPoint(HIP[side], hipW);
+      const f = easeInOut(span(k, a0, a0 + 0.36));
+      const T = HFOOT[side];
+      const wx = hipW.x;
+      const wy = 0.5 + Math.max(0, -Math.cos(ph)) * 1.3 * gait;
+      const wz = hipW.z + 0.5 - A * Math.sin(ph);
+      footPos[side].set(
+        wx + (T[0] - wx) * f,
+        wy + (T[1] - wy) * f + Math.sin(Math.PI * f) * 0.9,
+        wz + (T[2] - wz) * f,
+      );
+      footGroups[side].position.copy(footPos[side]);
+      placeHindLeg(side, hipW, footPos[side]);
+    }
+    poseTail(1, t, k);
+    // De pie mira hacia donde va; al sentarse gira hacia su pose de reposo
+    const turn = easeInOut(span(k, 0.15, 0.9));
+    pivot.rotation.y = heading + (restFacing - heading) * turn;
+    yaw = pivot.rotation.y;
   }
 
   function stepPart(p, dt, t, ray) {
@@ -863,29 +974,36 @@ export function mountCat(container, anchor = container, opts = {}) {
   const look = { x: 0, y: 0 }; // hacia dónde mira (-1..1), relativo al ancla
   let hasPointer = false;
 
+  // ¿Está el puntero sobre el gato? (caja aproximada alrededor de él)
+  let hover = false;
+  function overCat(x, y) {
+    return (
+      Math.abs(x - crLeft - catX) < catW * catPpu * 0.42 && Math.abs(y - crTop - catY) < catH * catPpu * 0.48
+    );
+  }
   function onWindowMove(e) {
-    const r = container.getBoundingClientRect();
-    const a = anchor.getBoundingClientRect();
-    const cx = a.left + a.width / 2;
-    const cy = a.top + a.height / 2;
-    look.x = clamp((e.clientX - cx) / (window.innerWidth / 2), -1, 1);
-    look.y = clamp(-(e.clientY - cy) / (window.innerHeight / 2), -1, 1);
+    look.x = clamp((e.clientX - crLeft - catX) / (window.innerWidth / 2), -1, 1);
+    look.y = clamp(-(e.clientY - crTop - catY) / (window.innerHeight / 2), -1, 1);
     hasPointer = true;
-    pointerInside =
-      e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    const lx = e.clientX - crLeft;
+    const ly = e.clientY - crTop;
+    pointerInside = lx >= 0 && lx <= W && ly >= 0 && ly <= H;
     if (pointerInside) {
-      ndc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
-      ndc.y = -(((e.clientY - r.top) / r.height) * 2 - 1);
+      ndc.x = (lx / W) * 2 - 1;
+      ndc.y = -((ly / H) * 2 - 1);
+    }
+    const over = seated && introState === 'done' && overCat(e.clientX, e.clientY);
+    if (over !== hover) {
+      hover = over;
+      document.documentElement.style.cursor = over ? 'pointer' : '';
     }
   }
   function onLeave() {
     pointerInside = false;
   }
   function onDown(e) {
-    const a = anchor.getBoundingClientRect();
-    if (e.clientX >= a.left && e.clientX <= a.right && e.clientY >= a.top && e.clientY <= a.bottom) {
-      burst(performance.now() / 1000 - t0);
-    }
+    if (e.target?.closest?.('a, button, input, textarea, select, label')) return;
+    if (seated && overCat(e.clientX, e.clientY)) burst(performance.now() / 1000 - t0);
   }
   if (!still) {
     window.addEventListener('pointermove', onWindowMove, { passive: true });
@@ -893,41 +1011,122 @@ export function mountCat(container, anchor = container, opts = {}) {
     document.documentElement.addEventListener('pointerleave', onLeave);
   }
 
-  // ---- Tamaño ----
-  function resize() {
-    const w = Math.max(1, container.clientWidth);
-    const h = Math.max(1, container.clientHeight);
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-
-    // Escala para que el gato ocupe la zona marcada por el ancla.
+  // ---- Tamaño y paradas ----
+  // Cada parada es un elemento de la página donde el gato se sienta. Al
+  // hacer scroll, entre una parada y la siguiente el gato se queda a la
+  // misma altura de la pantalla y cruza de un lado al otro.
+  // El contenedor debe ser fijo (position: fixed) si la página tiene scroll.
+  const spotEls = opts.spots?.length ? opts.spots : [anchor];
+  const catH = opts.catHeight ?? CAT_HEIGHT;
+  const catW = opts.catWidth ?? CAT_WIDTH;
+  let W = 1;
+  let H = 1;
+  let crLeft = 0;
+  let crTop = 0;
+  let spots = [];
+  let attached = false;
+  function measure() {
     const cr = container.getBoundingClientRect();
-    const ar = anchor.getBoundingClientRect();
-    const catH = opts.catHeight ?? CAT_HEIGHT;
-    const catW = opts.catWidth ?? CAT_WIDTH;
-    const ppu = Math.max(1, Math.min(ar.height / catH, ar.width / catW)); // px por cubo
-    const visibleH = h / ppu;
-    const dist = clamp(visibleH / (2 * Math.tan((fov * Math.PI) / 360)), 30, 1200);
-    const cy = opts.camYaw ?? 0;
-    const horiz = dist * Math.sqrt(1 - tilt * tilt);
-    camera.position.set(Math.sin(cy) * horiz, dist * tilt, Math.cos(cy) * horiz);
-    camera.lookAt(0, 0, 0);
-    // Niebla del color del fondo: lo lejano se funde en la oscuridad.
-    if (scene.fog) {
-      scene.fog.near = dist + 8;
-      scene.fog.far = dist + 150;
+    const sy = window.scrollY;
+    crLeft = cr.left;
+    crTop = cr.top;
+    const viewH = window.innerHeight;
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - viewH);
+    attached = window.innerWidth <= 800;
+    spots = spotEls.map((el) => {
+      const r = el.getBoundingClientRect();
+      const docY = r.top + r.height / 2 + sy;
+      // Scroll con el que la parada queda centrada en la pantalla
+      const rest = clamp(docY - viewH / 2, 0, maxScroll);
+      const f = parseFloat(el.dataset.catFacing);
+      return {
+        x: r.left + r.width / 2 - cr.left,
+        docY,
+        rest,
+        restY: docY - rest - crTop,
+        ppu: Math.max(1, Math.min(r.height / catH, r.width / catW)), // px por cubo
+        facing: Number.isFinite(f) ? f : facing,
+      };
+    });
+  }
+  const smoother = (x) => x * x * x * (x * (x * 6 - 15) + 10);
+  // Dónde debe estar el gato (en px del contenedor) para un scroll dado.
+  function targetAt(sc) {
+    const first = spots[0];
+    if (spots.length === 1 || sc <= first.rest) {
+      return { x: first.x, y: first.docY - sc - crTop, ppu: first.ppu, facing: first.facing };
     }
+    for (let i = 0; i < spots.length - 1; i++) {
+      const a = spots[i];
+      const b = spots[i + 1];
+      if (sc <= b.rest) {
+        const p = b.rest > a.rest ? (sc - a.rest) / (b.rest - a.rest) : 1;
+        // Cruza en la parte central del tramo; cerca de cada sección se queda quieto.
+        const e = smoother(span(p, 0.12, 0.88));
+        return {
+          x: a.x + (b.x - a.x) * e,
+          // Con las paradas a la misma altura (escritorio) se queda fijo en
+          // vertical; si no (móvil), va pegado a su sección y la cambia al cruzar.
+          y: attached
+            ? a.docY - sc - crTop + (b.docY - a.docY) * e
+            : a.restY + (b.restY - a.restY) * p,
+          ppu: a.ppu + (b.ppu - a.ppu) * e,
+          facing: e < 0.5 ? a.facing : b.facing,
+        };
+      }
+    }
+    const last = spots[spots.length - 1];
+    return { x: last.x, y: last.docY - sc - crTop, ppu: last.ppu, facing: last.facing };
+  }
 
-    // Desplaza la imagen para que el gato quede en el centro del ancla.
-    const dx = ar.left + ar.width / 2 - (cr.left + w / 2);
-    const dy = ar.top + ar.height / 2 - (cr.top + h / 2);
-    camera.setViewOffset(w, h, -dx, -dy, w, h);
+  let camPpu = -1;
+  let camX = NaN;
+  let camY = NaN;
+  function resize() {
+    W = Math.max(1, container.clientWidth);
+    H = Math.max(1, container.clientHeight);
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    measure();
+    camPpu = -1;
+  }
+  // Cámara: la distancia fija el tamaño del gato y el desplazamiento de la
+  // imagen lo coloca en (sx, sy) sin cambiar el ángulo con que se ve.
+  function placeCamera(ppu, sx, sy) {
+    if (ppu === camPpu && sx === camX && sy === camY) return;
+    if (ppu !== camPpu) {
+      const visibleH = H / ppu;
+      const dist = clamp(visibleH / (2 * Math.tan((fov * Math.PI) / 360)), 30, 1200);
+      const cy = opts.camYaw ?? 0;
+      const horiz = dist * Math.sqrt(1 - tilt * tilt);
+      camera.position.set(Math.sin(cy) * horiz, dist * tilt, Math.cos(cy) * horiz);
+      camera.lookAt(0, 0, 0);
+      // Niebla del color del fondo: lo lejano se funde en la oscuridad.
+      if (scene.fog) {
+        scene.fog.near = dist + 8;
+        scene.fog.far = dist + 150;
+      }
+    }
+    camPpu = ppu;
+    camX = sx;
+    camY = sy;
+    camera.setViewOffset(W, H, -(sx - W / 2), -(sy - H / 2), W, H);
     camera.updateProjectionMatrix();
   }
   const ro = new ResizeObserver(resize);
   ro.observe(container);
-  if (anchor !== container) ro.observe(anchor);
+  for (const el of spotEls) if (el !== container) ro.observe(el);
+  ro.observe(document.body);
+  window.addEventListener('load', measure);
+  document.fonts?.ready.then(measure);
   resize();
+
+  const start = targetAt(window.scrollY);
+  let catX = start.x;
+  let catY = start.y;
+  let catPpu = start.ppu;
+  restFacing = start.facing;
+  placeCamera(catPpu, catX, catY);
 
   // ---- Bucle ----
   const tmpRay = { ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: -1 };
@@ -941,7 +1140,8 @@ export function mountCat(container, anchor = container, opts = {}) {
   let last = performance.now();
   let raf = 0;
   let running = true;
-  let yaw = facing;
+  let yaw = restFacing;
+  let wasVisible = true;
   let frames = 0;
 
   let failed = false;
@@ -964,17 +1164,28 @@ export function mountCat(container, anchor = container, opts = {}) {
     const dt = clamp((now - last) / 1000, 0, 1 / 20);
     last = now;
     const t = opts.introAt != null ? opts.introAt : Math.max(0, now / 1000 - t0);
+    opts.onFrame?.(now);
+    const tgt = targetAt(window.scrollY);
 
     if (introState !== 'done') {
+      // Durante la entrada acompaña al scroll en vertical, sin cruzar.
+      catY = tgt.y;
+      catPpu = tgt.ppu;
       updateIntro(t, dt);
       if (opts.lockYaw != null) {
         pivot.rotation.y = opts.lockYaw;
         pivot.position.set(0, 0, 0);
       }
     } else if (still) {
+      catX = tgt.x;
+      catY = tgt.y;
+      catPpu = tgt.ppu;
       pivot.rotation.y = facing;
       headGroup.rotation.set(0, opts.headYaw ?? 0, 0);
     } else {
+      updateTravel(t, dt, tgt);
+    }
+    if (introState === 'done' && !still && seated) {
       // Mirada: sigue el cursor; sin cursor, curiosea.
       const wander = hasPointer ? 0 : 1;
       const tx = look.x + wander * Math.sin(t * 0.5) * 0.5;
@@ -983,7 +1194,7 @@ export function mountCat(container, anchor = container, opts = {}) {
       headGroup.rotation.y = damp(headGroup.rotation.y, tx * 0.55 * amp, 7, dt);
       headGroup.rotation.x = damp(headGroup.rotation.x, -ty * 0.3 * amp, 7, dt);
       headGroup.rotation.z = damp(headGroup.rotation.z, -tx * 0.07 * amp, 7, dt);
-      yaw = damp(yaw, facing + tx * 0.12 * amp + (reduceMotion ? 0 : Math.sin(t * 0.4) * 0.04), 3, dt);
+      yaw = damp(yaw, restFacing + tx * 0.12 * amp + (reduceMotion ? 0 : Math.sin(t * 0.4) * 0.04), 3, dt);
       pivot.rotation.y = yaw;
 
       // Cola y respiración
@@ -1006,13 +1217,13 @@ export function mountCat(container, anchor = container, opts = {}) {
 
     // Rayo del cursor en el espacio local de cada pieza
     let rayWorld = null;
-    if (pointerInside && !settled && introState === 'done') {
+    if (pointerInside && !settled && introState === 'done' && seated) {
       scene.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
       rayWorld = raycaster.ray;
     }
     for (const p of partList) {
-      if (introState !== 'done') continue; // durante la entrada manda el esqueleto
+      if (introState !== 'done' || !seated) continue; // en movimiento manda el esqueleto
       let ray = null;
       if (rayWorld) {
         inv.copy(p.mesh.matrixWorld).invert();
@@ -1029,7 +1240,12 @@ export function mountCat(container, anchor = container, opts = {}) {
       stepPart(p, dt, t, ray);
     }
 
-    renderer.render(scene, camera);
+    placeCamera(catPpu, catX, catY);
+    opts.onMove?.(catX + crLeft, catY + crTop, catPpu);
+    // Si el gato ha salido de la pantalla no hace falta dibujar.
+    const visible = catY + catH * catPpu > 0 && catY - catH * catPpu < H;
+    if (visible || wasVisible || frames < 3) renderer.render(scene, camera);
+    wasVisible = visible;
     if (++frames === 3) {
       // Si el shader no compila, WebGL no lanza excepción: se comprueba aquí.
       if (shaderFailed || renderer.getContext().isContextLost()) {
@@ -1039,18 +1255,6 @@ export function mountCat(container, anchor = container, opts = {}) {
     }
   }
 
-  // Solo renderiza mientras es visible.
-  const io = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting && !running) {
-      running = true;
-      last = performance.now();
-      raf = requestAnimationFrame(frame);
-    } else if (!entry.isIntersecting && running) {
-      running = false;
-      cancelAnimationFrame(raf);
-    }
-  });
-  io.observe(container);
   raf = requestAnimationFrame(frame);
 
   container.classList.add('is-ready');
@@ -1074,7 +1278,8 @@ export function mountCat(container, anchor = container, opts = {}) {
   return function destroy() {
     running = false;
     cancelAnimationFrame(raf);
-    io.disconnect();
+    window.removeEventListener('load', measure);
+    document.documentElement.style.cursor = '';
     ro.disconnect();
     window.removeEventListener('pointermove', onWindowMove);
     window.removeEventListener('pointerdown', onDown);
