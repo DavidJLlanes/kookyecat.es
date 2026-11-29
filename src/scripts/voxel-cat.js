@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildCat, buildStandingCat, PALETTE } from './voxel-cat-data.js';
+import { buildCat, PALETTE } from './voxel-cat-data.js';
 
 // ---- Sensación de la interacción ----
 const SPRING_K = 60; // fuerza con la que cada cubo vuelve a su sitio
 const SPRING_C = 9; // amortiguación (menos = más rebote)
 
 // ---- Entrada: el gato llega caminando desde el fondo y se sienta (~3 s) ----
-const WALK_TIME = 2.2; // segundos caminando
-const SIT_TIME = 0.8; // segundos sentándose (los cubos se recolocan)
+// El esqueleto se monta sobre el gato sentado: esa es su pose de reposo. De
+// pie, los huesos están doblados; al sentarse vuelven a cero, así que el
+// gato termina exactamente en la pose calibrada.
+const WALK_TIME = 1.9; // segundos caminando
+const SIT_TIME = 1.15; // segundos sentándose
 // Recorrido en curva (x, z): sale del fondo a la derecha y llega al primer
 // plano cruzando de lado, para que se vea el cuerpo de perfil al caminar.
 const WALK_PATH = [
@@ -16,9 +19,11 @@ const WALK_PATH = [
   [21, -13],
   [0, 0],
 ];
-const STRIDE = 9.5; // avance por cada ciclo de patas, en cubos
-const SIT_SPRING_K = 120; // muelle más firme para sentarse: rebote pequeño
-const SIT_SPRING_C = 17;
+const STRIDE = 8; // avance por cada ciclo de patas, en cubos
+const STAND_PITCH = Math.PI / 2; // de pie, la columna va horizontal: el tronco gira 90°
+const STAND_SHIFT = -3; // de pie, el cuerpo va más atrás: hombros sobre las patas delanteras
+const STAND_LIFT = 0.8; // de pie, el cuerpo va algo más alto
+const SIT_FLEX = 0.32; // al sentarse la columna se curva y la grupa se mete debajo (rad)
 const PUSH_RADIUS = 4.5; // radio de influencia del cursor (en cubos)
 const PUSH_FORCE = 500; // cuánto se apartan los cubos
 
@@ -176,7 +181,8 @@ export function mountCat(container, anchor = container, opts = {}) {
   const still = !!opts.still;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const settled = reduceMotion || still;
-  const intro = !settled && opts.intro !== false;
+  // opts.introAt: congela la entrada en ese segundo (para revisar poses)
+  const intro = (!settled && opts.intro !== false) || opts.introAt != null;
   const facing = opts.yaw ?? FACING;
   const tilt = opts.tilt ?? CAMERA_TILT;
   const fov = opts.fov ?? FOV;
@@ -235,7 +241,7 @@ export function mountCat(container, anchor = container, opts = {}) {
 
   // ---- Jerarquía ----
   const cat = buildCat();
-  const pivot = new THREE.Group(); // giro general del gato
+  const pivot = new THREE.Group(); // posición y giro general del gato
   scene.add(pivot);
   const root = new THREE.Group(); // centra el modelo
   root.position.set(-cat.center[0], -cat.center[1], -cat.center[2]);
@@ -244,22 +250,31 @@ export function mountCat(container, anchor = container, opts = {}) {
   const breathe = new THREE.Group(); // respiración (escala desde el suelo)
   root.add(breathe);
 
-  const headGroup = new THREE.Group();
+  // Esqueleto (coordenadas del gato sentado):
+  // hombros -> columna -> cadera; la cabeza cuelga de los hombros.
+  const SHOULDER = [-0.5, 6, 1];
+  const SPINE = [-0.5, 4.5, -3];
+  const FLEG = { r: [2.5, 5.5, 1.5], l: [-3.5, 5.5, 1.5] };
+  const HFOOT = { r: [5.5, 0.5, 0.5], l: [-6.5, 0.5, 0.5] };
+  // Donde nace cada pata trasera: de pie, abajo y atrás del cuerpo; sentado,
+  // justo encima del pie (la pata queda plegada dentro del anca).
+  const HIP = { r: [5.5, 1.5, 0], l: [-6.5, 1.5, 0] };
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const bone = (pos, parent) => {
+    const g = new THREE.Group();
+    g.position.set(...pos);
+    parent.add(g);
+    return g;
+  };
+
+  const chestBone = bone(SHOULDER, breathe);
+  const hipsBone = bone(sub(SPINE, SHOULDER), chestBone);
+  const headGroup = bone(sub(cat.pivots.neck, SHOULDER), chestBone);
   headGroup.rotation.order = 'YXZ'; // primero gira, luego cabecea
-  headGroup.position.set(...cat.pivots.neck);
-  breathe.add(headGroup);
-
-  const eyesGroup = new THREE.Group();
-  eyesGroup.position.set(
-    cat.pivots.eyes[0] - cat.pivots.neck[0],
-    cat.pivots.eyes[1] - cat.pivots.neck[1],
-    cat.pivots.eyes[2] - cat.pivots.neck[2],
-  );
-  headGroup.add(eyesGroup);
-
-  const tailGroup = new THREE.Group();
-  tailGroup.position.set(...cat.pivots.tail);
-  breathe.add(tailGroup);
+  const eyesGroup = bone(sub(cat.pivots.eyes, cat.pivots.neck), headGroup);
+  const legGroups = { r: bone(FLEG.r, breathe), l: bone(FLEG.l, breathe) };
+  const footGroups = { r: bone(HFOOT.r, breathe), l: bone(HFOOT.l, breathe) };
+  const tailGroup = bone(cat.pivots.tail, breathe);
 
   // Suelo invisible que solo recibe la sombra del gato, más un halo suave.
   if (opts.ground !== false) {
@@ -330,7 +345,7 @@ export function mountCat(container, anchor = container, opts = {}) {
       if (settled || intro) {
         asleep[i] = 1;
       } else {
-        // Los cubos empiezan dispersos y se montan de abajo hacia arriba.
+        // Sin entrada animada: los cubos empiezan dispersos y se montan.
         const u = rnd() * 2 - 1;
         const th = rnd() * Math.PI * 2;
         const s = Math.sqrt(1 - u * u);
@@ -359,155 +374,136 @@ export function mountCat(container, anchor = container, opts = {}) {
     return { mesh, n, home, off, vel, delay, asleep };
   }
 
+  // El cuerpo se reparte entre los huesos según dónde está cada cubo.
+  const bodyCells = { chest: [], hips: [], legR: [], legL: [], footR: [], footL: [] };
+  for (const v of cat.body) {
+    const { x, y, z } = v;
+    if (y <= 5 && z >= 1 && x >= 1 && x <= 4) bodyCells.legR.push(v);
+    else if (y <= 5 && z >= 1 && x >= -5 && x <= -2) bodyCells.legL.push(v);
+    else if (y <= 1 && z >= 0 && z <= 1 && x >= 5 && x <= 6) bodyCells.footR.push(v);
+    else if (y <= 1 && z >= 0 && z <= 1 && x >= -7 && x <= -6) bodyCells.footL.push(v);
+    else if (y >= 6 && x >= -5 && x <= 4) bodyCells.chest.push(v);
+    else bodyCells.hips.push(v);
+  }
+
   const parts = {
-    body: buildPart(cat.body, [0, 0, 0], breathe),
+    chest: buildPart(bodyCells.chest, SHOULDER, chestBone),
+    hips: buildPart(bodyCells.hips, SPINE, hipsBone),
+    legR: buildPart(bodyCells.legR, FLEG.r, legGroups.r),
+    legL: buildPart(bodyCells.legL, FLEG.l, legGroups.l),
+    footR: buildPart(bodyCells.footR, HFOOT.r, footGroups.r),
+    footL: buildPart(bodyCells.footL, HFOOT.l, footGroups.l),
     head: buildPart(cat.head, cat.pivots.neck, headGroup),
     eyes: buildPart(cat.eyes, cat.pivots.eyes, eyesGroup),
     tail: buildPart(cat.tail, cat.pivots.tail, tailGroup),
   };
   const partList = Object.values(parts);
-  let springK = SPRING_K;
-  let springC = SPRING_C;
+  const springK = SPRING_K;
+  const springC = SPRING_C;
 
-  // ---- Gato de pie (solo para la entrada) ----
-  const stand = intro ? buildStandingRig() : null;
-  if (intro) for (const p of partList) p.mesh.visible = false;
-
-  function staticPart(cells, origin, parent) {
-    const n = cells.length;
-    const pgeo = geo.clone();
-    const nb = new Float32Array(n * 2);
-    const mesh = new THREE.InstancedMesh(pgeo, mat, n);
+  // ---- Patas traseras (solo de pie) ----
+  // Sentado, las patas traseras van plegadas dentro de las ancas y no se
+  // ven. De pie se dibujan como una columna de cubos entre la cadera y el
+  // pie; al sentarse la cadera baja hasta el pie y la columna se pliega.
+  const HLEG_LEVELS = 7;
+  const hindLegs = {};
+  for (const side of ['r', 'l']) {
+    const n = HLEG_LEVELS * 4;
+    const mesh = new THREE.InstancedMesh(geo.clone(), mat, n);
+    mesh.geometry.setAttribute('aNb', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
     mesh.frustumCulled = false;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    const m4 = new THREE.Matrix4();
-    for (let i = 0; i < n; i++) {
-      const c = cells[i];
-      nb[i * 2] = c.nb[0];
-      nb[i * 2 + 1] = c.nb[1];
-      m4.makeTranslation(c.x - origin[0], c.y - origin[1], c.z - origin[2]);
-      mesh.setMatrixAt(i, m4);
-      tmpColor.setHex(PALETTE[c.c]);
-      mesh.setColorAt(i, tmpColor);
-    }
-    pgeo.setAttribute('aNb', new THREE.InstancedBufferAttribute(nb, 2));
-    parent.add(mesh);
-    return mesh;
+    tmpColor.setHex(PALETTE.b);
+    for (let i = 0; i < n; i++) mesh.setColorAt(i, tmpColor);
+    mesh.visible = intro;
+    breathe.add(mesh);
+    hindLegs[side] = mesh;
   }
-
-  function buildStandingRig() {
-    const st = buildStandingCat(cat);
-    const P = st.pivots;
-    const sroot = new THREE.Group(); // mismo centrado que el gato sentado
-    sroot.position.copy(root.position);
-    pivot.add(sroot);
-    const bob = new THREE.Group(); // balanceo vertical al caminar
-    sroot.add(bob);
-    const meshes = [];
-    const group = (pv, parent) => {
-      const g = new THREE.Group();
-      g.position.set(...pv);
-      parent.add(g);
-      return g;
-    };
-    meshes.push(staticPart(st.torso, [0, 0, 0], bob));
-    const head = group(P.neck, bob);
-    meshes.push(staticPart(st.head, P.neck, head));
-    const eyes = group(
-      [P.eyes[0] - P.neck[0], P.eyes[1] - P.neck[1], P.eyes[2] - P.neck[2]],
-      head,
-    );
-    meshes.push(staticPart(st.eyes, P.eyes, eyes));
-    const tail = group(P.tail, bob);
-    meshes.push(staticPart(st.tail, P.tail, tail));
-    const legs = {};
-    for (const k of ['fl', 'fr', 'bl', 'br']) {
-      legs[k] = group(P[k], sroot); // las patas no se balancean: pisan el suelo
-      meshes.push(staticPart(st[k], P[k], legs[k]));
-    }
-    // Para la transición: qué cubos de pie corresponden a cada pieza sentada.
-    const sources = {
-      head: meshes[1],
-      eyes: meshes[2],
-      body: [meshes[0], ...meshes.slice(4)],
-      tail: [meshes[3]],
-    };
-    return { sroot, bob, head, tail, legs, meshes, sources };
-  }
-
-  // Posición en el mundo de todos los cubos de una o varias mallas.
-  const tmpM = new THREE.Matrix4();
-  function worldPositions(meshList) {
-    const out = [];
-    for (const mesh of [].concat(meshList)) {
-      for (let i = 0; i < mesh.count; i++) {
-        mesh.getMatrixAt(i, tmpM);
-        tmpM.premultiply(mesh.matrixWorld);
-        out.push(new THREE.Vector3().setFromMatrixPosition(tmpM));
+  // La pata trasera tiene dos tramos (muslo y caña) unidos por el corvejón,
+  // que sobresale hacia atrás cuando la cadera se acerca al pie, como en un
+  // gato de verdad al sentarse.
+  const tmpM4 = new THREE.Matrix4();
+  const hock = new THREE.Vector3();
+  const HLEG_REST = 7.1; // largo de la pata estirada (cadera a pie)
+  function placeHindLeg(side, hip, foot) {
+    const mesh = hindLegs[side];
+    const top = new THREE.Vector3(foot.x, foot.y + 1, foot.z);
+    const d = hip.distanceTo(top);
+    const half = HLEG_REST / 2;
+    const bend = Math.sqrt(Math.max(0, half * half - (d / 2) * (d / 2)));
+    // corvejón: punto medio desplazado hacia atrás (en -z del cuerpo)
+    hock.addVectors(top, hip).multiplyScalar(0.5);
+    hock.z -= bend;
+    const lowLevels = 3;
+    let i = 0;
+    for (let l = 0; l < HLEG_LEVELS; l++) {
+      let a, b, f;
+      if (l < lowLevels) {
+        a = top;
+        b = hock;
+        f = (l + 0.5) / lowLevels;
+      } else {
+        a = hock;
+        b = hip;
+        f = (l - lowLevels + 0.5) / (HLEG_LEVELS - lowLevels);
       }
-    }
-    return out;
-  }
-
-  // Cada cubo del gato sentado sale del cubo más cercano del gato de pie
-  // (la cabeza y los ojos, que son los mismos cubos, salen de sí mismos).
-  function startSit(t) {
-    scene.updateMatrixWorld(true);
-    const inv4 = new THREE.Matrix4();
-    const local = new THREE.Vector3();
-    for (const [name, p] of Object.entries(parts)) {
-      const src = worldPositions(stand.sources[name]);
-      const used = new Uint8Array(src.length);
-      const same = name === 'head' || name === 'eyes';
-      inv4.copy(p.mesh.matrixWorld).invert();
-      const tgt = new THREE.Vector3();
-      const order = [...Array(p.n).keys()].sort((a, b) => p.home[a * 3 + 1] - p.home[b * 3 + 1]);
-      for (const i of order) {
-        const j = i * 3;
-        tgt.set(p.home[j], p.home[j + 1], p.home[j + 2]).applyMatrix4(p.mesh.matrixWorld);
-        let best = same ? i : -1;
-        if (!same) {
-          let bestD = Infinity;
-          let bestAny = -1;
-          let bestAnyD = Infinity;
-          for (let k = 0; k < src.length; k++) {
-            const d = src[k].distanceToSquared(tgt);
-            if (!used[k] && d < bestD) {
-              bestD = d;
-              best = k;
-            }
-            if (d < bestAnyD) {
-              bestAnyD = d;
-              bestAny = k;
-            }
-          }
-          if (best < 0) best = bestAny;
-          used[best] = 1;
+      const x = a.x + (b.x - a.x) * f;
+      const y = a.y + (b.y - a.y) * f;
+      const z = a.z + (b.z - a.z) * f;
+      for (const dx of [-0.5, 0.5]) {
+        for (const dz of [-0.5, 0.5]) {
+          tmpM4.makeTranslation(x + dx, y, z + dz);
+          mesh.setMatrixAt(i++, tmpM4);
         }
-        local.copy(src[best]).applyMatrix4(inv4);
-        p.off[j] = local.x - p.home[j];
-        p.off[j + 1] = local.y - p.home[j + 1];
-        p.off[j + 2] = local.z - p.home[j + 2];
-        p.vel[j] = p.vel[j + 1] = p.vel[j + 2] = 0;
-        p.asleep[i] = 0;
-        // Se sienta de abajo arriba: primero los cuartos traseros, la cabeza al final
-        p.delay[i] = t + (p.home[j + 1] + (name === 'body' || name === 'tail' ? 0 : 12)) * 0.006;
-        const base = i * 16;
-        const arr = p.mesh.instanceMatrix.array;
-        arr[base + 12] = local.x;
-        arr[base + 13] = local.y;
-        arr[base + 14] = local.z;
       }
-      p.mesh.instanceMatrix.needsUpdate = true;
-      p.mesh.visible = true;
     }
-    for (const m of stand.meshes) m.visible = false;
-    springK = SIT_SPRING_K;
-    springC = SIT_SPRING_C;
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
-  // Curva de Bézier del recorrido, recorrida a velocidad uniforme.
+  // ---- Cola en cadena ----
+  // Cada cubo de la cola se asocia a un punto de su eje (u: 0 base, 1 punta)
+  // para poder doblarla: levantada al caminar, enroscada en el suelo al sentarse.
+  const tailInfo = (() => {
+    const pts = cat.tailCurve;
+    const seg = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const L = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      seg.push([total, L]);
+      total += L;
+    }
+    const p = parts.tail;
+    const u = new Float32Array(p.n);
+    const side = new Float32Array(p.n); // desplazamiento lateral respecto al eje
+    const up = new Float32Array(p.n); // capa inferior o superior
+    for (let i = 0; i < p.n; i++) {
+      const cx = p.home[i * 3] + cat.pivots.tail[0] - 0.5;
+      const cz = p.home[i * 3 + 2] + cat.pivots.tail[2] - 0.5;
+      let best = Infinity;
+      for (let k = 0; k < pts.length - 1; k++) {
+        const [ax, az] = pts[k];
+        const [bx, bz] = pts[k + 1];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const tt = clamp(((cx - ax) * dx + (cz - az) * dz) / (dx * dx + dz * dz), 0, 1);
+        const px = ax + dx * tt;
+        const pz = az + dz * tt;
+        const d = Math.hypot(cx - px, cz - pz);
+        if (d < best) {
+          best = d;
+          u[i] = (seg[k][0] + seg[k][1] * tt) / total;
+          // lado: producto vectorial con la dirección del eje
+          side[i] = Math.sign(dx * (cz - pz) - dz * (cx - px)) * Math.min(0.5, d);
+        }
+      }
+      up[i] = p.home[i * 3 + 1] + cat.pivots.tail[1] > 0.5 ? 0.5 : -0.5;
+    }
+    return { u, side, up, length: total };
+  })();
+
+  // ---- Entrada ----
+  // Curva del recorrido, recorrida a velocidad uniforme.
   const pathLut = (() => {
     // En pantallas estrechas (móvil) el recorrido se estrecha y se acorta
     // para que el gato no salga del encuadre.
@@ -540,20 +536,81 @@ export function mountCat(container, anchor = container, opts = {}) {
   }
   const walkEndYaw = pathAt(1).yaw;
 
-  // Recorrido: velocidad constante y frenada suave al final (0..1).
+  // Velocidad constante y frenada suave al final (0..1).
   function travel(u) {
-    const a = 0.55;
+    const a = 0.5;
     const v = 1 / (a + (1 - a) / 2);
     if (u <= a) return { s: v * u, speed: 1 };
     const w = u - a;
     return { s: v * a + v * w - (v * w * w) / (2 * (1 - a)), speed: 1 - w / (1 - a) };
   }
+  const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const easeInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+  const span = (k, a, b) => clamp((k - a) / (b - a), 0, 1);
 
   let introState = intro ? 'walk' : 'done';
   let introStart = 0;
   const keyOffset = key.position.clone();
+  const hipW = new THREE.Vector3();
+  const tailBase = new THREE.Vector3();
+  const footPos = { r: new THREE.Vector3(), l: new THREE.Vector3() };
+  const footFrom = { r: new THREE.Vector3(), l: new THREE.Vector3() };
+  const breatheInv = new THREE.Matrix4();
 
-  function updateIntro(t) {
+  // Punto del hueso de la cadera, en coordenadas del cuerpo (breathe).
+  function hipsPoint(p, out) {
+    scene.updateMatrixWorld(true);
+    breatheInv.copy(breathe.matrixWorld).invert();
+    out.set(p[0] - SPINE[0], p[1] - SPINE[1], p[2] - SPINE[2]);
+    return out.applyMatrix4(hipsBone.matrixWorld).applyMatrix4(breatheInv);
+  }
+
+  // Pose del esqueleto: pitch = 1 de pie (columna horizontal), 0 sentado.
+  // flex curva la columna (la grupa se mete debajo); lift y shift mueven el
+  // cuerpo respecto a las patas delanteras.
+  function poseSpine(pitch, flex, lift, shift) {
+    chestBone.rotation.x = STAND_PITCH * pitch;
+    hipsBone.rotation.x = -SIT_FLEX * flex;
+    chestBone.position.set(SHOULDER[0], SHOULDER[1] + lift, SHOULDER[2] + shift);
+    // La cabeza se mantiene nivelada, como en un gato de verdad.
+    headGroup.rotation.x = -chestBone.rotation.x;
+  }
+
+  // Cola: mezcla entre levantada (1) y enroscada en el suelo (0), cubo a cubo.
+  const tailUp = new THREE.Vector3();
+  function poseTail(amount, t, sweepK) {
+    const p = parts.tail;
+    const arr = p.mesh.instanceMatrix.array;
+    // La base de la cola sigue a la cadera
+    hipsPoint([cat.tailCurve[0][0] + 0.5, 1.5, cat.tailCurve[0][1] + 0.5], tailBase);
+    const T = cat.pivots.tail;
+    const L = tailInfo.length;
+    for (let i = 0; i < p.n; i++) {
+      const j = i * 3;
+      const u = tailInfo.u[i];
+      // Cada tramo se recoge con retraso respecto al anterior (de la base a la punta)
+      const local = sweepK === undefined ? amount : 1 - easeInOut(span(sweepK, 0.3 + u * 0.18, 0.78 + u * 0.22));
+      // Levantada: sube detrás de la cadera, se arquea hacia atrás y la punta se curva.
+      const sway = Math.sin(t * 3 + u * 2.5) * 0.6 * u;
+      tailUp.set(
+        tailBase.x + sway + tailInfo.side[i],
+        tailBase.y + u * L * 0.62 - u * u * 1.5,
+        tailBase.z - Math.sin(u * Math.PI * 0.85) * L * 0.18 + tailInfo.up[i] * 0.9,
+      );
+      const hx = p.home[j] + T[0];
+      const hy = p.home[j + 1] + T[1];
+      const hz = p.home[j + 2] + T[2];
+      // Al barrer, la cola pasa un poco por encima del suelo (arco)
+      const arc = Math.sin(Math.PI * local) * 1.2 * (1 - u * 0.3);
+      const base = i * 16;
+      arr[base + 12] = hx + (tailUp.x - hx) * local - T[0];
+      arr[base + 13] = hy + (tailUp.y - hy) * local + arc * (sweepK === undefined ? 0 : 1) - T[1];
+      arr[base + 14] = hz + (tailUp.z - hz) * local - T[2];
+    }
+    p.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function updateIntro(t, dt) {
     const it = t - introStart;
     if (introState === 'walk') {
       const u = Math.min(1, it / WALK_TIME);
@@ -563,51 +620,134 @@ export function mountCat(container, anchor = container, opts = {}) {
       pivot.rotation.y = at.yaw; // mira hacia donde camina
       const dist = s * pathLut.len;
       const phase = (dist / STRIDE) * Math.PI * 2;
-      const amp = 0.55 * Math.min(1, speed * 1.4);
-      // Patas en diagonal: delantera izquierda con trasera derecha
-      stand.legs.fl.rotation.x = Math.sin(phase) * amp;
-      stand.legs.br.rotation.x = Math.sin(phase) * amp;
-      stand.legs.fr.rotation.x = Math.sin(phase + Math.PI) * amp;
-      stand.legs.bl.rotation.x = Math.sin(phase + Math.PI) * amp;
-      stand.bob.position.y = Math.abs(Math.sin(phase)) * 0.45 * Math.min(1, speed * 1.4);
-      stand.bob.rotation.z = Math.sin(phase) * 0.025 * speed;
-      stand.head.rotation.x = -Math.abs(Math.sin(phase)) * 0.05;
-      stand.head.rotation.y = Math.sin(phase * 0.5) * 0.06 * speed;
-      stand.tail.rotation.z = Math.sin(phase * 0.5) * 0.25;
-      stand.tail.rotation.x = -0.1 + Math.sin(phase) * 0.06;
+      const gait = Math.min(1, speed * 1.6); // las patas se calman al frenar
+
+      // Columna: de pie, con un leve balanceo al paso
+      const bob = Math.abs(Math.cos(phase)) * 0.3 * gait;
+      poseSpine(1, 0, STAND_LIFT + bob, STAND_SHIFT);
+      chestBone.rotation.z = Math.sin(phase) * 0.03 * gait;
+      headGroup.rotation.y = Math.sin(phase * 0.5) * 0.05 * gait;
+
+      // Paso en diagonal: delantera derecha con trasera izquierda y viceversa.
+      // La amplitud hace que el pie apoyado no resbale (STRIDE / 2π).
+      const A = (STRIDE / (2 * Math.PI)) * gait;
+      const legLen = 5;
+      for (const [side, ph] of [['r', phase], ['l', phase + Math.PI]]) {
+        const g = legGroups[side];
+        g.rotation.x = Math.asin(clamp((A * Math.sin(ph)) / legLen, -1, 1));
+        g.position.y = FLEG[side][1] + Math.max(0, -Math.cos(ph)) * 0.9 * gait;
+      }
+      for (const [side, ph] of [['r', phase + Math.PI], ['l', phase]]) {
+        hipsPoint(HIP[side], hipW);
+        footPos[side].set(
+          hipW.x,
+          0.5 + Math.max(0, -Math.cos(ph)) * 1.3 * gait,
+          hipW.z + 0.5 - A * Math.sin(ph),
+        );
+        footGroups[side].position.copy(footPos[side]);
+        placeHindLeg(side, hipW, footPos[side]);
+      }
+      poseTail(1, t);
+
       if (u >= 1) {
         introState = 'sit';
-        startSit(t);
+        footFrom.r.copy(footPos.r);
+        footFrom.l.copy(footPos.l);
       }
     } else if (introState === 'sit') {
-      const k = Math.min(1, (it - WALK_TIME) / SIT_TIME);
-      const e = k * k * (3 - 2 * k);
+      const k = clamp((it - WALK_TIME) / SIT_TIME, 0, 1);
       pivot.position.set(0, 0, 0);
-      pivot.rotation.y = walkEndYaw + (facing - walkEndYaw) * e;
-      yaw = pivot.rotation.y;
-      if (k >= 1) {
-        introState = 'done';
-        springK = SPRING_K;
-        springC = SPRING_C;
-        container.dispatchEvent(new CustomEvent('cat:ready'));
+
+      // 1) Las patas delanteras se plantan rectas.
+      for (const side of ['r', 'l']) {
+        legGroups[side].rotation.x *= 1 - span(k, 0, 0.12);
+        legGroups[side].position.y = FLEG[side][1];
       }
+      // 2) Adelanta las patas traseras bajo el cuerpo, una tras otra.
+      for (const [side, a0] of [['r', 0.18], ['l', 0.26]]) {
+        const f = easeInOut(span(k, a0, a0 + 0.36));
+        const target = HFOOT[side];
+        footPos[side].set(
+          footFrom[side].x + (target[0] - footFrom[side].x) * f,
+          footFrom[side].y + (target[1] - footFrom[side].y) * f + Math.sin(Math.PI * f) * 0.9,
+          footFrom[side].z + (target[2] - footFrom[side].z) * f,
+        );
+        footGroups[side].position.copy(footPos[side]);
+      }
+      // 3) Baja la grupa: el cuerpo pivota sobre los hombros, la grupa
+      //    desciende en arco y se adelanta, y la columna se curva por el camino.
+      // 4) Al final empuja con las delanteras y se yergue, con un pequeño
+      //    exceso que se asienta (el rebote del cuerpo al sentarse).
+      const pk = span(k, 0.1, 0.88);
+      const settle = Math.sin(Math.PI * span(k, 0.8, 1)) * 0.05;
+      const pitch = 1 - easeInOut(pk) - settle;
+      const flex = Math.sin(Math.PI * pk) * (1 - pk * 0.3);
+      const lift = STAND_LIFT * (1 - easeInOut(span(k, 0.1, 0.55)));
+      const shift = STAND_SHIFT * (1 - easeInOut(span(k, 0.15, 0.85)));
+      poseSpine(pitch, flex, lift, shift);
+      chestBone.rotation.z = 0;
+      // Al acabar, un ligero asentimiento de cabeza
+      headGroup.rotation.x += Math.sin(Math.PI * span(k, 0.8, 1)) * 0.07;
+      headGroup.rotation.y *= 1 - span(k, 0, 0.3);
+      // Las patas traseras se pliegan entre la cadera (que baja) y el pie
+      for (const side of ['r', 'l']) {
+        hipsPoint(HIP[side], hipW);
+        placeHindLeg(side, hipW, footPos[side]);
+      }
+      // 5) La cola se recoge alrededor, de la base a la punta.
+      poseTail(1, t, k);
+      // Gira hacia su pose de reposo mientras se sienta
+      const turn = easeInOut(span(k, 0.15, 0.9));
+      pivot.rotation.y = walkEndYaw + (facing - walkEndYaw) * turn;
+      yaw = pivot.rotation.y;
+
+      if (k >= 1) finishIntro();
     }
     // La luz y su sombra siguen al gato
     key.position.set(pivot.position.x + keyOffset.x, keyOffset.y, pivot.position.z + keyOffset.z);
     key.target.position.set(pivot.position.x, 0, pivot.position.z);
   }
 
+  // Deja el esqueleto exactamente en la pose sentada.
+  function finishIntro() {
+    introState = 'done';
+    poseSpine(0, 0, 0, 0);
+    headGroup.rotation.set(0, 0, 0);
+    for (const side of ['r', 'l']) {
+      legGroups[side].rotation.set(0, 0, 0);
+      legGroups[side].position.set(...FLEG[side]);
+      footGroups[side].position.set(...HFOOT[side]);
+      hindLegs[side].visible = false;
+    }
+    poseTail(0, 0);
+    pivot.position.set(0, 0, 0);
+    pivot.rotation.y = facing;
+    yaw = facing;
+    key.position.copy(keyOffset);
+    key.target.position.set(0, 0, 0);
+    container.dispatchEvent(new CustomEvent('cat:ready'));
+  }
+
   // Volver a ver la entrada
   function replayIntro() {
-    if (!stand) return;
+    if (!intro) return;
     for (const p of partList) {
-      p.mesh.visible = false;
       p.off.fill(0);
       p.vel.fill(0);
       p.asleep.fill(1);
+      const arr = p.mesh.instanceMatrix.array;
+      for (let i = 0; i < p.n; i++) {
+        arr[i * 16 + 12] = p.home[i * 3];
+        arr[i * 16 + 13] = p.home[i * 3 + 1];
+        arr[i * 16 + 14] = p.home[i * 3 + 2];
+      }
+      p.mesh.instanceMatrix.needsUpdate = true;
     }
-    for (const m of stand.meshes) m.visible = true;
+    hindLegs.r.visible = hindLegs.l.visible = true;
     headGroup.rotation.set(0, 0, 0);
+    eyesGroup.scale.y = 1;
+    breathe.scale.y = 1;
+    tailGroup.rotation.set(0, 0, 0);
     introStart = performance.now() / 1000 - t0;
     introState = 'walk';
   }
@@ -757,7 +897,9 @@ export function mountCat(container, anchor = container, opts = {}) {
     const ppu = Math.max(1, Math.min(ar.height / catH, ar.width / catW)); // px por cubo
     const visibleH = h / ppu;
     const dist = clamp(visibleH / (2 * Math.tan((fov * Math.PI) / 360)), 30, 1200);
-    camera.position.set(0, dist * tilt, dist * Math.sqrt(1 - tilt * tilt));
+    const cy = opts.camYaw ?? 0;
+    const horiz = dist * Math.sqrt(1 - tilt * tilt);
+    camera.position.set(Math.sin(cy) * horiz, dist * tilt, Math.cos(cy) * horiz);
     camera.lookAt(0, 0, 0);
     // Niebla del color del fondo: lo lejano se funde en la oscuridad.
     if (scene.fog) {
@@ -797,10 +939,14 @@ export function mountCat(container, anchor = container, opts = {}) {
     const now = performance.now();
     const dt = clamp((now - last) / 1000, 0, 1 / 20);
     last = now;
-    const t = Math.max(0, now / 1000 - t0);
+    const t = opts.introAt != null ? opts.introAt : Math.max(0, now / 1000 - t0);
 
     if (introState !== 'done') {
-      updateIntro(t);
+      updateIntro(t, dt);
+      if (opts.lockYaw != null) {
+        pivot.rotation.y = opts.lockYaw;
+        pivot.position.set(0, 0, 0);
+      }
     } else if (still) {
       pivot.rotation.y = facing;
       headGroup.rotation.set(0, opts.headYaw ?? 0, 0);
@@ -842,6 +988,7 @@ export function mountCat(container, anchor = container, opts = {}) {
       rayWorld = raycaster.ray;
     }
     for (const p of partList) {
+      if (introState !== 'done') continue; // durante la entrada manda el esqueleto
       let ray = null;
       if (rayWorld) {
         inv.copy(p.mesh.matrixWorld).invert();

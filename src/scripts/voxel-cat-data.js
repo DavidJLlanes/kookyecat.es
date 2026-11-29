@@ -248,65 +248,7 @@ export function buildCat() {
       tail: [3.5, 0.5, -8.5],
     },
     center: [-0.5, 12.5, -2],
-  };
-}
-
-// Gato de pie, caminando hacia +z. Usa la misma cabeza que el gato sentado
-// (mismas celdas y mismo punto de giro del cuello), con un cuerpo horizontal
-// y cuatro patas articuladas en la cadera.
-export function buildStandingCat(sitting) {
-  const torso = new Cells();
-  const tail = new Cells();
-  const legs = { fl: new Cells(), fr: new Cells(), bl: new Cells(), br: new Cells() };
-
-  // Cuerpo: 10 de ancho, 6 de alto, 16 de largo, bajo la parte trasera de la cabeza.
-  torso.box(-5, 4, 6, 11, -15, 0, 'b');
-  // Esquinas redondeadas
-  for (let z = -15; z <= 0; z++) torso.del(-5, 11, z).del(4, 11, z).del(-5, 6, z).del(4, 6, z);
-  for (let x = -5; x <= 4; x++) torso.del(x, 11, -15).del(x, 6, -15);
-  // Pecho con el babero, delante del cuerpo y bajo la cabeza
-  torso.box(-4, 3, 6, 11, 1, 1, 'b');
-  const bib = { 11: [-3, 2], 10: [-3, 2], 9: [-2, 1], 8: [-1, 0] };
-  // (la fila 11 del pecho queda bajo la barbilla)
-  for (const [y, [a, b]] of Object.entries(bib)) for (let x = a; x <= b; x++) torso.paint(x, +y, 1, 'l');
-  // Muslos traseros abultados, con reflejo cian
-  for (const x of [-6, 5]) {
-    torso.box(x, x, 6, 11, -14, -9, 'b');
-    torso.del(x, 11, -14).del(x, 11, -9).del(x, 6, -14);
-    torso.paint(x, 10, -12, 'c').paint(x, 10, -11, 'c');
-  }
-
-  // Patas: columnas de 3x3 desde la cadera (y = 6) hasta el suelo, con la
-  // patita sobresaliendo hacia delante y la parte de arriba en cian.
-  const leg = (cells, x0, z0) => {
-    cells.box(x0, x0 + 2, 0, 5, z0, z0 + 2, 'b');
-    cells.box(x0, x0 + 2, 0, 0, z0 + 3, z0 + 3, 'b');
-    cells.box(x0, x0 + 2, 1, 1, z0 + 3, z0 + 3, 'c').paint(x0 + 1, 1, z0 + 2, 'c');
-  };
-  leg(legs.fl, -4, -3);
-  leg(legs.fr, 1, -3);
-  leg(legs.bl, -4, -14);
-  leg(legs.br, 1, -14);
-
-  // Cola: sale de atrás, sube y se curva hacia delante, con la punta cian.
-  const path = [
-    [10, -16], [11, -17], [12, -18], [13, -18], [14, -18], [15, -18], [16, -17], [17, -16],
-  ];
-  path.forEach(([y, z], i) => tail.box(-1, 0, y, y + 1, z, z, i >= path.length - 2 ? 'c' : 'b'));
-
-  const head = sitting._head;
-  const eyes = sitting._eyes;
-  const packed = packParts({ torso, head, eyes, tail, ...legs });
-  return {
-    ...packed,
-    pivots: {
-      neck: sitting.pivots.neck,
-      eyes: sitting.pivots.eyes,
-      tail: [-0.5, 10.5, -15.5],
-      fl: [-3, 5.5, -2],
-      fr: [2, 5.5, -2],
-      bl: [-3, 5.5, -13],
-      br: [2, 5.5, -13],
-    },
+    // Eje de la cola (x, z) sobre el suelo, de la base a la punta.
+    tailCurve: ctrl,
   };
 }
