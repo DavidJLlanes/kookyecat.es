@@ -515,6 +515,14 @@ export function mountCat(container, anchor = container, opts = {}) {
       }
       up[i] = p.home[i * 3 + 1] + cat.pivots.tail[1] > 0.5 ? 0.5 : -0.5;
     }
+    // Levantada, la cola es una tira de 2 cubos de ancho centrada en el eje:
+    // en cada capa, los cubos ordenados por u se reparten a uno y otro lado.
+    for (const layer of [-0.5, 0.5]) {
+      const idx = [];
+      for (let i = 0; i < p.n; i++) if (up[i] === layer) idx.push(i);
+      idx.sort((a, b) => u[a] - u[b]);
+      idx.forEach((i, r) => (side[i] = r % 2 ? 0.5 : -0.5));
+    }
     return { u, side, up, length: total };
   })();
 
@@ -603,11 +611,13 @@ export function mountCat(container, anchor = container, opts = {}) {
 
   // Cola: mezcla entre levantada (1) y enroscada en el suelo (0), cubo a cubo.
   const tailUp = new THREE.Vector3();
+  const TAIL_ROOT = [-0.5, 1.5, -8]; // centro de la grupa, justo detrás del último cubo
   function poseTail(amount, t, sweepK) {
     const p = parts.tail;
     const arr = p.mesh.instanceMatrix.array;
-    // La base de la cola sigue a la cadera
-    hipsPoint([cat.tailCurve[0][0] + 0.5, 1.5, cat.tailCurve[0][1] + 0.5], tailBase);
+    // La base de la cola sigue a la cadera, centrada en el eje del cuerpo
+    // (sentado, la cola nace a un lado porque se enrosca alrededor).
+    hipsPoint(TAIL_ROOT, tailBase);
     const T = cat.pivots.tail;
     const L = tailInfo.length;
     for (let i = 0; i < p.n; i++) {

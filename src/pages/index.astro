@@ -87,6 +87,41 @@ const ogImage = `${url}og.png`;
           </ul>
         </div>
       </section>
+
+      <section class="section process" id="metodo" aria-labelledby="metodo-title">
+        <div class="section-copy">
+          <p class="eyebrow reveal">02 · Cómo trabajo</p>
+          <h2 id="metodo-title" class="reveal" style="--d: 1">De la primera idea a una web que funciona</h2>
+          <p class="lead reveal" style="--d: 2">
+            Un proceso claro y sin sorpresas: en todo momento sabes en qué punto está tu proyecto.
+          </p>
+
+          <ol class="steps" id="steps">
+            <li class="step reveal" style="--d: 3">
+              <span class="step-dot" aria-hidden="true"></span>
+              <h3>Escucho</h3>
+              <p>Hablamos de tu negocio, de tus clientes y de lo que quieres conseguir con la web.</p>
+            </li>
+            <li class="step reveal" style="--d: 4">
+              <span class="step-dot" aria-hidden="true"></span>
+              <h3>Diseño</h3>
+              <p>Te enseño una propuesta visual a medida que puedes ver y comentar antes de programar nada.</p>
+            </li>
+            <li class="step reveal" style="--d: 5">
+              <span class="step-dot" aria-hidden="true"></span>
+              <h3>Desarrollo</h3>
+              <p>Construyo la web: rápida, adaptada al móvil y preparada para Google.</p>
+            </li>
+            <li class="step reveal" style="--d: 6">
+              <span class="step-dot" aria-hidden="true"></span>
+              <h3>Lanzamiento y cuidado</h3>
+              <p>La publico, compruebo que todo funciona y sigo a tu lado para mantenerla al día.</p>
+            </li>
+          </ol>
+        </div>
+
+        <div class="spot" data-cat-spot data-cat-facing="-0.55" aria-hidden="true"></div>
+      </section>
     </main>
 
     <script>
@@ -102,6 +137,8 @@ const ogImage = `${url}og.png`;
       // ---- Efectos ligados al scroll (solo transform y opacity) ----
       const heroCopy = document.getElementById('hero-copy');
       const cue = document.querySelector('.scroll-cue');
+      const steps = document.getElementById('steps');
+      const stepItems = steps ? [...steps.querySelectorAll('.step')] : [];
       let lastY = -1;
       function scrollFx() {
         const y = window.scrollY;
@@ -113,6 +150,21 @@ const ogImage = `${url}og.png`;
           heroCopy.style.opacity = String(1 - k);
         }
         if (cue) cue.style.opacity = String(Math.max(0, 1 - y / 120));
+
+        // Línea del proceso: se rellena con el scroll y enciende cada paso
+        if (steps) {
+          // La línea de lectura baja hasta el final de la pantalla al llegar
+          // al fondo de la página, para que también se enciendan los últimos pasos.
+          const vh = window.innerHeight;
+          const left = document.documentElement.scrollHeight - vh - y;
+          const line = vh * 0.62 + Math.max(0, 1 - left / (vh * 0.4)) * vh * 0.36;
+          const r = steps.getBoundingClientRect();
+          const k = Math.min(1, Math.max(0, (line - r.top) / r.height));
+          steps.style.setProperty('--progress', k.toFixed(4));
+          for (const st of stepItems) {
+            st.classList.toggle('is-active', st.getBoundingClientRect().top + 10 < line);
+          }
+        }
       }
 
       // Bucle propio solo si el 3D no está funcionando
@@ -495,6 +547,81 @@ const ogImage = `${url}og.png`;
         color: #9fd8ff;
       }
 
+      /* Proceso: el contenido a la izquierda, el gato a la derecha */
+      .process {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .steps {
+        --progress: 0;
+        position: relative;
+        list-style: none;
+        margin: clamp(2.2rem, 5vh, 3.5rem) 0 0;
+        padding: 0 0 0 2.4rem;
+        display: grid;
+        gap: 2rem;
+      }
+      /* Carril y relleno de la línea (solo transform: va a 60 fps) */
+      .steps::before,
+      .steps::after {
+        content: '';
+        position: absolute;
+        left: 0.45rem;
+        top: 0.5rem;
+        bottom: 0.5rem;
+        width: 1px;
+      }
+      .steps::before {
+        background: var(--line);
+      }
+      .steps::after {
+        background: linear-gradient(var(--cyan), var(--blue));
+        transform: scaleY(var(--progress));
+        transform-origin: top;
+        box-shadow: 0 0 12px rgba(25, 198, 255, 0.6);
+      }
+      .step {
+        position: relative;
+      }
+      .step-dot {
+        position: absolute;
+        left: -2.4rem;
+        top: 0.2rem;
+        width: 0.95rem;
+        height: 0.95rem;
+        border-radius: 3px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        z-index: 1;
+        transition:
+          background 0.4s ease,
+          border-color 0.4s ease,
+          box-shadow 0.4s ease,
+          transform 0.5s var(--ease);
+      }
+      .step.is-active .step-dot {
+        background: var(--cyan);
+        border-color: var(--cyan);
+        box-shadow: 0 0 16px rgba(25, 198, 255, 0.7);
+        transform: rotate(45deg);
+      }
+      .step h3 {
+        margin: 0 0 0.45rem;
+        font-size: 1.15rem;
+        letter-spacing: -0.01em;
+        color: var(--muted);
+        transition: color 0.4s ease;
+      }
+      .step.is-active h3 {
+        color: var(--text);
+      }
+      .step p {
+        margin: 0;
+        max-width: 42ch;
+        font-size: 0.97rem;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+
       /* ---- Aparición al hacer scroll ---- */
       .js .reveal {
         opacity: 0;
@@ -543,6 +670,10 @@ const ogImage = `${url}og.png`;
         }
         .services .spot {
           justify-self: start;
+        }
+        .process .spot {
+          justify-self: end;
+          order: -1;
         }
         .services-list {
           grid-template-columns: 1fr;
