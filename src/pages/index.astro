@@ -189,7 +189,56 @@ const ogImage = `${url}og.png`;
           </ul>
         </div>
       </section>
+
+      <section class="section contact" id="contacto" aria-labelledby="contacto-title">
+        <div class="section-copy">
+          <p class="eyebrow reveal">04 · Contacto</p>
+          <h2 id="contacto-title" class="reveal" style="--d: 1">¿Hablamos de tu web?</h2>
+          <p class="lead reveal" style="--d: 2">
+            Cuéntame qué necesitas y te preparo un presupuesto sin compromiso. Respondo personalmente.
+          </p>
+
+          <div class="cta reveal" style="--d: 3">
+            <a class="btn btn-primary" href="https://wa.me/34610976295" target="_blank" rel="noopener">
+              <span>Escríbeme por WhatsApp</span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="btn btn-ghost" href="https://creotuweb.net/pages/calculadora.html" target="_blank" rel="noopener">
+              <span>Calcula tu presupuesto</span>
+              <span class="btn-arrow" aria-hidden="true">↗</span>
+            </a>
+          </div>
+
+          <div class="contact-lines">
+            <div class="contact-line reveal" style="--d: 4">
+              <span class="contact-label">Email</span>
+              <a class="contact-value" href="mailto:hola@creotuweb.net">hola@creotuweb.net</a>
+              <button class="copy" type="button" data-copy="hola@creotuweb.net">Copiar</button>
+            </div>
+            <div class="contact-line reveal" style="--d: 5">
+              <span class="contact-label">Teléfono</span>
+              <a class="contact-value" href="tel:+34610976295">+34 610 976 295</a>
+              <button class="copy" type="button" data-copy="+34610976295">Copiar</button>
+            </div>
+          </div>
+
+          <ul class="socials reveal" style="--d: 6" aria-label="Redes sociales">
+            <li><a href="https://www.linkedin.com/in/davidjllanes/" target="_blank" rel="noopener">LinkedIn</a></li>
+            <li><a href="https://github.com/DavidJLlanes" target="_blank" rel="noopener">GitHub</a></li>
+            <li><a href="https://www.instagram.com/davidjllanes/" target="_blank" rel="noopener">Instagram</a></li>
+            <li><a href="https://x.com/davidjllanes" target="_blank" rel="noopener">X</a></li>
+            <li><a href="https://www.threads.com/@davidjllanes" target="_blank" rel="noopener">Threads</a></li>
+          </ul>
+        </div>
+
+        <div class="spot" data-cat-spot data-cat-facing="-0.55" aria-hidden="true"></div>
+      </section>
     </main>
+
+    <footer class="footer">
+      <span>© 2026 David Jiménez Llanes</span>
+      <span>Diseño web en León · Hecho a mano con Astro y Three.js</span>
+    </footer>
 
     <script>
       import Lenis from 'lenis';
@@ -217,6 +266,11 @@ const ogImage = `${url}og.png`;
           heroCopy.style.opacity = String(1 - k);
         }
         if (cue) cue.style.opacity = String(Math.max(0, 1 - y / 120));
+
+        // Al llegar al fondo, aparece lo que quede por aparecer
+        if (document.documentElement.scrollHeight - window.innerHeight - y < 4) {
+          for (const el of document.querySelectorAll('.reveal:not(.is-in)')) el.classList.add('is-in');
+        }
 
         // Línea del proceso: se rellena con el scroll y enciende cada paso
         if (steps) {
@@ -308,6 +362,24 @@ const ogImage = `${url}og.png`;
         });
       }
 
+      // ---- Copiar email / teléfono ----
+      for (const b of document.querySelectorAll('[data-copy]')) {
+        b.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(b.dataset.copy);
+            b.textContent = 'Copiado';
+            b.classList.add('is-done');
+          } catch {
+            b.textContent = 'No se pudo copiar';
+          }
+          clearTimeout(b._t);
+          b._t = setTimeout(() => {
+            b.textContent = 'Copiar';
+            b.classList.remove('is-done');
+          }, 1800);
+        });
+      }
+
       // ---- Aparición del contenido al entrar en pantalla ----
       const io = new IntersectionObserver(
         (entries) => {
@@ -318,7 +390,7 @@ const ogImage = `${url}og.png`;
             }
           }
         },
-        { rootMargin: '0px 0px -12% 0px', threshold: 0.1 },
+        { rootMargin: '0px 0px -8% 0px', threshold: 0 },
       );
       document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
 
@@ -822,6 +894,200 @@ const ogImage = `${url}og.png`;
         transform: translate3d(3px, -3px, 0);
       }
 
+      /* Contacto: el contenido a la izquierda, el gato a la derecha */
+      .contact {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .contact h2 {
+        font-size: clamp(2.6rem, 6vw, 5.2rem);
+      }
+      .cta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+        margin-top: clamp(2rem, 5vh, 3rem);
+      }
+      .btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.95rem 1.4rem;
+        border-radius: 999px;
+        font-size: 1rem;
+        font-weight: 600;
+        text-decoration: none;
+        overflow: hidden;
+        isolation: isolate;
+        transition:
+          transform 0.5s var(--ease),
+          box-shadow 0.5s var(--ease),
+          border-color 0.3s ease;
+      }
+      .btn-primary {
+        color: #03122b;
+        background: linear-gradient(135deg, #3ad7ff, #1a8bff);
+        box-shadow: 0 10px 30px -10px rgba(25, 160, 255, 0.7);
+      }
+      /* Brillo que cruza el botón al pasar el ratón */
+      .btn-primary::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.45) 50%, transparent 70%);
+        transform: translate3d(-110%, 0, 0);
+        transition: transform 0.9s var(--ease);
+      }
+      .btn-primary::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -2;
+        background: inherit;
+      }
+      .btn-primary:hover::after,
+      .btn-primary:focus-visible::after {
+        transform: translate3d(110%, 0, 0);
+      }
+      .btn-ghost {
+        color: var(--text);
+        border: 1px solid rgba(143, 163, 196, 0.35);
+        background: rgba(6, 9, 19, 0.4);
+      }
+      .btn-ghost:hover,
+      .btn-ghost:focus-visible {
+        border-color: var(--cyan);
+      }
+      .btn:hover,
+      .btn:focus-visible {
+        transform: translate3d(0, -2px, 0);
+        outline: none;
+      }
+      .btn-primary:hover,
+      .btn-primary:focus-visible {
+        box-shadow: 0 16px 40px -12px rgba(25, 180, 255, 0.9);
+      }
+      .btn-arrow {
+        display: inline-block;
+        transition: transform 0.5s var(--ease);
+      }
+      .btn:hover .btn-arrow,
+      .btn:focus-visible .btn-arrow {
+        transform: translate3d(4px, 0, 0);
+      }
+      .contact-lines {
+        margin-top: clamp(2rem, 5vh, 3rem);
+        display: grid;
+      }
+      .contact-line {
+        display: grid;
+        grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 1rem;
+        padding: 1rem 0;
+        border-top: 1px solid var(--line);
+      }
+      .contact-line:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+      .contact-label {
+        font-size: 0.72rem;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .contact-value {
+        font-size: clamp(1.05rem, 1.8vw, 1.3rem);
+        font-weight: 600;
+        color: var(--text);
+        text-decoration: none;
+        transition: color 0.3s ease;
+        overflow-wrap: anywhere;
+      }
+      .contact-value:hover,
+      .contact-value:focus-visible {
+        color: var(--cyan);
+        outline: none;
+      }
+      .copy {
+        font: inherit;
+        font-size: 0.78rem;
+        letter-spacing: 0.04em;
+        padding: 0.35rem 0.75rem;
+        color: var(--muted);
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        cursor: pointer;
+        transition:
+          color 0.3s ease,
+          border-color 0.3s ease,
+          background 0.3s ease;
+      }
+      .copy:hover,
+      .copy:focus-visible {
+        color: var(--cyan);
+        border-color: rgba(25, 198, 255, 0.5);
+        outline: none;
+      }
+      .copy.is-done {
+        color: #03122b;
+        background: var(--cyan);
+        border-color: var(--cyan);
+      }
+      .socials {
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 1.4rem;
+        margin: 1.6rem 0 0;
+        padding: 0;
+      }
+      .socials a {
+        position: relative;
+        font-size: 0.9rem;
+        color: var(--muted);
+        text-decoration: none;
+        transition: color 0.3s ease;
+      }
+      .socials a::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -3px;
+        height: 1px;
+        background: var(--cyan);
+        transform: scaleX(0);
+        transform-origin: right;
+        transition: transform 0.5s var(--ease);
+      }
+      .socials a:hover,
+      .socials a:focus-visible {
+        color: var(--text);
+        outline: none;
+      }
+      .socials a:hover::after,
+      .socials a:focus-visible::after {
+        transform: scaleX(1);
+        transform-origin: left;
+      }
+      .footer {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.5rem 2rem;
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 1.6rem var(--pad) 2rem;
+        border-top: 1px solid var(--line);
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+
       /* ---- Aparición al hacer scroll ---- */
       .js .reveal {
         opacity: 0;
@@ -878,6 +1144,21 @@ const ogImage = `${url}og.png`;
         .work .spot {
           justify-self: start;
         }
+        .contact .spot {
+          justify-self: end;
+          order: -1;
+        }
+        .contact-line {
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 0.3rem 1rem;
+        }
+        .contact-label {
+          grid-column: 1 / -1;
+        }
+        .btn {
+          flex: 1 1 100%;
+          justify-content: center;
+        }
         .project {
           grid-template-columns: 1.8rem minmax(0, 1fr);
           padding-right: 0.4rem;
@@ -905,7 +1186,9 @@ const ogImage = `${url}og.png`;
         }
         .js .reveal,
         .project-name,
-        .project-arrow {
+        .project-arrow,
+        .btn,
+        .btn-arrow {
           transform: none !important;
           transition: opacity 0.6s ease;
         }
