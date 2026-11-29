@@ -201,6 +201,17 @@ export function mountCat(container, anchor = container, opts = {}) {
     return null;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Si un shader no compila, se registra el motivo y se pasa a la imagen.
+  let shaderFailed = false;
+  renderer.debug.onShaderError = (gl, program, vs, fs) => {
+    shaderFailed = true;
+    console.error(
+      '[kookye-cat] shader no válido:',
+      gl.getProgramInfoLog(program),
+      gl.getShaderInfoLog(vs),
+      gl.getShaderInfoLog(fs),
+    );
+  };
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -933,8 +944,21 @@ export function mountCat(container, anchor = container, opts = {}) {
   let yaw = facing;
   let frames = 0;
 
+  let failed = false;
   function frame() {
+    if (failed) return;
     raf = requestAnimationFrame(frame);
+    try {
+      frameBody();
+    } catch (err) {
+      failed = true;
+      cancelAnimationFrame(raf);
+      console.error('[kookye-cat] error en la animación:', err);
+      container.dispatchEvent(new CustomEvent('cat:error'));
+    }
+  }
+
+  function frameBody() {
     // Reloj monótono propio: el parámetro de rAF puede ser anterior a `last`.
     const now = performance.now();
     const dt = clamp((now - last) / 1000, 0, 1 / 20);
@@ -1006,7 +1030,13 @@ export function mountCat(container, anchor = container, opts = {}) {
     }
 
     renderer.render(scene, camera);
-    if (++frames === 3) container.dataset.rendered = '1';
+    if (++frames === 3) {
+      // Si el shader no compila, WebGL no lanza excepción: se comprueba aquí.
+      if (shaderFailed || renderer.getContext().isContextLost()) {
+        throw new Error('el shader del gato no compila en este navegador');
+      }
+      container.dataset.rendered = '1';
+    }
   }
 
   // Solo renderiza mientras es visible.

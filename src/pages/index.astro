@@ -52,7 +52,28 @@ const ogImage = `${url}og.png`;
       const bg = document.getElementById('cat-bg');
       const stage = document.getElementById('cat-stage');
       if (bg && stage) {
-        const destroy = mountCat(bg, stage);
+        const showFallback = () => {
+          if (stage.querySelector('img')) return;
+          bg.style.display = 'none';
+          const img = document.createElement('img');
+          img.src = '/kookye-cat.webp';
+          img.alt = 'Kookye Cat, un gato azul hecho de cubos';
+          stage.appendChild(img);
+        };
+        let destroy = null;
+        try {
+          destroy = mountCat(bg, stage);
+        } catch (err) {
+          console.error('[kookye-cat] no se pudo iniciar el 3D:', err);
+        }
+        bg.addEventListener('cat:error', showFallback);
+        // Si en 5 s no se ha dibujado nada, se muestra la imagen.
+        setTimeout(() => {
+          if (!bg.dataset.rendered) {
+            console.error('[kookye-cat] el 3D no ha dibujado ningún fotograma');
+            showFallback();
+          }
+        }, 5000);
         const replay = document.getElementById('replay');
         bg.addEventListener('cat:ready', () => {
           if (replay && bg.__replay && !matchMedia('(prefers-reduced-motion: reduce)').matches) replay.hidden = false;
@@ -61,13 +82,7 @@ const ogImage = `${url}og.png`;
           replay.hidden = true;
           bg.__replay?.();
         });
-        if (!destroy) {
-          // Sin WebGL: imagen estática.
-          const img = document.createElement('img');
-          img.src = '/kookye-cat.webp';
-          img.alt = 'Kookye Cat, un gato azul hecho de cubos';
-          stage.appendChild(img);
-        }
+        if (!destroy) showFallback(); // sin WebGL: imagen estática
       }
 
       window.addEventListener(
@@ -201,9 +216,18 @@ const ogImage = `${url}og.png`;
         inset: 0;
         z-index: 0;
         pointer-events: none;
-        /* El gato aparece desde la oscuridad del fondo, sin cortes en el borde */
-        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%);
-        mask-image: linear-gradient(to bottom, transparent 0, #000 7%);
+      }
+      /* El gato aparece desde la oscuridad del fondo, sin cortes en el borde.
+         Es una capa encima y no una máscara: Safari no dibuja bien los
+         lienzos WebGL con máscara CSS. */
+      .hero::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 8%;
+        z-index: 0;
+        pointer-events: none;
+        background: linear-gradient(to bottom, var(--bg), rgba(6, 9, 19, 0));
       }
       /* Zona donde se coloca el gato (también recibe los clics) */
       .stage {
