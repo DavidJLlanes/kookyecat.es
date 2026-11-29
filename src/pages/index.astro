@@ -197,8 +197,11 @@ const ogImage = `${url}og.png`;
         background: rgba(25, 198, 255, 0.18);
         outline: none;
       }
+      /* Siempre ocupa su sitio: al aparecer no desplaza el texto */
       .replay[hidden] {
-        display: none;
+        display: block;
+        visibility: hidden;
+        pointer-events: none;
       }
       .hint.is-hidden {
         opacity: 0;
