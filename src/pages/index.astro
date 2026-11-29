@@ -33,6 +33,7 @@ const ogImage = `${url}og.png`;
         <h1>Kookye Cat</h1>
         <p class="lead">Un gato hecho de cubos. Acércate: te está mirando.</p>
         <p class="hint" id="hint">Mueve el ratón · Haz clic</p>
+        <button class="replay" id="replay" type="button" hidden>↻ Volver a verlo llegar</button>
       </section>
 
       <div
@@ -52,6 +53,14 @@ const ogImage = `${url}og.png`;
       const stage = document.getElementById('cat-stage');
       if (bg && stage) {
         const destroy = mountCat(bg, stage);
+        const replay = document.getElementById('replay');
+        bg.addEventListener('cat:ready', () => {
+          if (replay && bg.__replay && !matchMedia('(prefers-reduced-motion: reduce)').matches) replay.hidden = false;
+        });
+        replay?.addEventListener('click', () => {
+          replay.hidden = true;
+          bg.__replay?.();
+        });
         if (!destroy) {
           // Sin WebGL: imagen estática.
           const img = document.createElement('img');
@@ -154,6 +163,28 @@ const ogImage = `${url}og.png`;
         border-radius: 2px;
         animation: pulse 1.8s ease-in-out infinite;
       }
+      .replay {
+        display: block;
+        margin: 1rem 0 0;
+        padding: 0.5rem 0.9rem;
+        font: inherit;
+        font-size: 0.85rem;
+        letter-spacing: 0.04em;
+        color: var(--cyan);
+        background: rgba(25, 198, 255, 0.08);
+        border: 1px solid rgba(25, 198, 255, 0.35);
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background 0.2s ease;
+      }
+      .replay:hover,
+      .replay:focus-visible {
+        background: rgba(25, 198, 255, 0.18);
+        outline: none;
+      }
+      .replay[hidden] {
+        display: none;
+      }
       .hint.is-hidden {
         opacity: 0;
       }
@@ -170,6 +201,9 @@ const ogImage = `${url}og.png`;
         inset: 0;
         z-index: 0;
         pointer-events: none;
+        /* El gato aparece desde la oscuridad del fondo, sin cortes en el borde */
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 7%);
+        mask-image: linear-gradient(to bottom, transparent 0, #000 7%);
       }
       /* Zona donde se coloca el gato (también recibe los clics) */
       .stage {
@@ -201,7 +235,8 @@ const ogImage = `${url}og.png`;
         .copy {
           text-align: center;
         }
-        .lead {
+        .lead,
+        .replay {
           margin-inline: auto;
         }
       }

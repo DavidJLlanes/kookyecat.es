@@ -1,10 +1,24 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildCat, PALETTE } from './voxel-cat-data.js';
+import { buildCat, buildStandingCat, PALETTE } from './voxel-cat-data.js';
 
 // ---- Sensación de la interacción ----
 const SPRING_K = 60; // fuerza con la que cada cubo vuelve a su sitio
 const SPRING_C = 9; // amortiguación (menos = más rebote)
+
+// ---- Entrada: el gato llega caminando desde el fondo y se sienta (~3 s) ----
+const WALK_TIME = 2.2; // segundos caminando
+const SIT_TIME = 0.8; // segundos sentándose (los cubos se recolocan)
+// Recorrido en curva (x, z): sale del fondo a la derecha y llega al primer
+// plano cruzando de lado, para que se vea el cuerpo de perfil al caminar.
+const WALK_PATH = [
+  [20, -72],
+  [21, -13],
+  [0, 0],
+];
+const STRIDE = 9.5; // avance por cada ciclo de patas, en cubos
+const SIT_SPRING_K = 120; // muelle más firme para sentarse: rebote pequeño
+const SIT_SPRING_C = 17;
 const PUSH_RADIUS = 4.5; // radio de influencia del cursor (en cubos)
 const PUSH_FORCE = 500; // cuánto se apartan los cubos
 
@@ -162,6 +176,7 @@ export function mountCat(container, anchor = container, opts = {}) {
   const still = !!opts.still;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const settled = reduceMotion || still;
+  const intro = !settled && opts.intro !== false;
   const facing = opts.yaw ?? FACING;
   const tilt = opts.tilt ?? CAMERA_TILT;
   const fov = opts.fov ?? FOV;
@@ -190,6 +205,7 @@ export function mountCat(container, anchor = container, opts = {}) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(fov, 1, 0.1, 2000);
+  if (intro) scene.fog = new THREE.Fog(0x07102a, 100, 250);
 
   // ---- Luces ----
   // Principal: blanca, desde delante, arriba y algo a la izquierda. Proyecta
@@ -311,7 +327,7 @@ export function mountCat(container, anchor = container, opts = {}) {
       home[j + 1] = c.y - origin[1];
       home[j + 2] = c.z - origin[2];
 
-      if (settled) {
+      if (settled || intro) {
         asleep[i] = 1;
       } else {
         // Los cubos empiezan dispersos y se montan de abajo hacia arriba.
@@ -350,6 +366,251 @@ export function mountCat(container, anchor = container, opts = {}) {
     tail: buildPart(cat.tail, cat.pivots.tail, tailGroup),
   };
   const partList = Object.values(parts);
+  let springK = SPRING_K;
+  let springC = SPRING_C;
+
+  // ---- Gato de pie (solo para la entrada) ----
+  const stand = intro ? buildStandingRig() : null;
+  if (intro) for (const p of partList) p.mesh.visible = false;
+
+  function staticPart(cells, origin, parent) {
+    const n = cells.length;
+    const pgeo = geo.clone();
+    const nb = new Float32Array(n * 2);
+    const mesh = new THREE.InstancedMesh(pgeo, mat, n);
+    mesh.frustumCulled = false;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      const c = cells[i];
+      nb[i * 2] = c.nb[0];
+      nb[i * 2 + 1] = c.nb[1];
+      m4.makeTranslation(c.x - origin[0], c.y - origin[1], c.z - origin[2]);
+      mesh.setMatrixAt(i, m4);
+      tmpColor.setHex(PALETTE[c.c]);
+      mesh.setColorAt(i, tmpColor);
+    }
+    pgeo.setAttribute('aNb', new THREE.InstancedBufferAttribute(nb, 2));
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function buildStandingRig() {
+    const st = buildStandingCat(cat);
+    const P = st.pivots;
+    const sroot = new THREE.Group(); // mismo centrado que el gato sentado
+    sroot.position.copy(root.position);
+    pivot.add(sroot);
+    const bob = new THREE.Group(); // balanceo vertical al caminar
+    sroot.add(bob);
+    const meshes = [];
+    const group = (pv, parent) => {
+      const g = new THREE.Group();
+      g.position.set(...pv);
+      parent.add(g);
+      return g;
+    };
+    meshes.push(staticPart(st.torso, [0, 0, 0], bob));
+    const head = group(P.neck, bob);
+    meshes.push(staticPart(st.head, P.neck, head));
+    const eyes = group(
+      [P.eyes[0] - P.neck[0], P.eyes[1] - P.neck[1], P.eyes[2] - P.neck[2]],
+      head,
+    );
+    meshes.push(staticPart(st.eyes, P.eyes, eyes));
+    const tail = group(P.tail, bob);
+    meshes.push(staticPart(st.tail, P.tail, tail));
+    const legs = {};
+    for (const k of ['fl', 'fr', 'bl', 'br']) {
+      legs[k] = group(P[k], sroot); // las patas no se balancean: pisan el suelo
+      meshes.push(staticPart(st[k], P[k], legs[k]));
+    }
+    // Para la transición: qué cubos de pie corresponden a cada pieza sentada.
+    const sources = {
+      head: meshes[1],
+      eyes: meshes[2],
+      body: [meshes[0], ...meshes.slice(4)],
+      tail: [meshes[3]],
+    };
+    return { sroot, bob, head, tail, legs, meshes, sources };
+  }
+
+  // Posición en el mundo de todos los cubos de una o varias mallas.
+  const tmpM = new THREE.Matrix4();
+  function worldPositions(meshList) {
+    const out = [];
+    for (const mesh of [].concat(meshList)) {
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, tmpM);
+        tmpM.premultiply(mesh.matrixWorld);
+        out.push(new THREE.Vector3().setFromMatrixPosition(tmpM));
+      }
+    }
+    return out;
+  }
+
+  // Cada cubo del gato sentado sale del cubo más cercano del gato de pie
+  // (la cabeza y los ojos, que son los mismos cubos, salen de sí mismos).
+  function startSit(t) {
+    scene.updateMatrixWorld(true);
+    const inv4 = new THREE.Matrix4();
+    const local = new THREE.Vector3();
+    for (const [name, p] of Object.entries(parts)) {
+      const src = worldPositions(stand.sources[name]);
+      const used = new Uint8Array(src.length);
+      const same = name === 'head' || name === 'eyes';
+      inv4.copy(p.mesh.matrixWorld).invert();
+      const tgt = new THREE.Vector3();
+      const order = [...Array(p.n).keys()].sort((a, b) => p.home[a * 3 + 1] - p.home[b * 3 + 1]);
+      for (const i of order) {
+        const j = i * 3;
+        tgt.set(p.home[j], p.home[j + 1], p.home[j + 2]).applyMatrix4(p.mesh.matrixWorld);
+        let best = same ? i : -1;
+        if (!same) {
+          let bestD = Infinity;
+          let bestAny = -1;
+          let bestAnyD = Infinity;
+          for (let k = 0; k < src.length; k++) {
+            const d = src[k].distanceToSquared(tgt);
+            if (!used[k] && d < bestD) {
+              bestD = d;
+              best = k;
+            }
+            if (d < bestAnyD) {
+              bestAnyD = d;
+              bestAny = k;
+            }
+          }
+          if (best < 0) best = bestAny;
+          used[best] = 1;
+        }
+        local.copy(src[best]).applyMatrix4(inv4);
+        p.off[j] = local.x - p.home[j];
+        p.off[j + 1] = local.y - p.home[j + 1];
+        p.off[j + 2] = local.z - p.home[j + 2];
+        p.vel[j] = p.vel[j + 1] = p.vel[j + 2] = 0;
+        p.asleep[i] = 0;
+        // Se sienta de abajo arriba: primero los cuartos traseros, la cabeza al final
+        p.delay[i] = t + (p.home[j + 1] + (name === 'body' || name === 'tail' ? 0 : 12)) * 0.006;
+        const base = i * 16;
+        const arr = p.mesh.instanceMatrix.array;
+        arr[base + 12] = local.x;
+        arr[base + 13] = local.y;
+        arr[base + 14] = local.z;
+      }
+      p.mesh.instanceMatrix.needsUpdate = true;
+      p.mesh.visible = true;
+    }
+    for (const m of stand.meshes) m.visible = false;
+    springK = SIT_SPRING_K;
+    springC = SIT_SPRING_C;
+  }
+
+  // Curva de Bézier del recorrido, recorrida a velocidad uniforme.
+  const pathLut = (() => {
+    // En pantallas estrechas (móvil) el recorrido se estrecha y se acorta
+    // para que el gato no salga del encuadre.
+    const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+    const sx = clamp(aspect / 1.5, 0.25, 1);
+    const sz = clamp(0.3 + aspect * 0.45, 0.5, 1);
+    const [a, c, b] = WALK_PATH.map(([x, z]) => [x * sx, z * sz]);
+    const pts = [];
+    let len = 0;
+    let prev = null;
+    for (let i = 0; i <= 200; i++) {
+      const u = i / 200;
+      const x = (1 - u) ** 2 * a[0] + 2 * (1 - u) * u * c[0] + u * u * b[0];
+      const z = (1 - u) ** 2 * a[1] + 2 * (1 - u) * u * c[1] + u * u * b[1];
+      if (prev) len += Math.hypot(x - prev[0], z - prev[1]);
+      pts.push([x, z, len]);
+      prev = [x, z];
+    }
+    return { pts, len };
+  })();
+  function pathAt(s) {
+    const d = s * pathLut.len;
+    const pts = pathLut.pts;
+    let i = 1;
+    while (i < pts.length - 1 && pts[i][2] < d) i++;
+    const [x0, z0, l0] = pts[i - 1];
+    const [x1, z1, l1] = pts[i];
+    const f = l1 > l0 ? (d - l0) / (l1 - l0) : 0;
+    return { x: x0 + (x1 - x0) * f, z: z0 + (z1 - z0) * f, yaw: Math.atan2(x1 - x0, z1 - z0) };
+  }
+  const walkEndYaw = pathAt(1).yaw;
+
+  // Recorrido: velocidad constante y frenada suave al final (0..1).
+  function travel(u) {
+    const a = 0.55;
+    const v = 1 / (a + (1 - a) / 2);
+    if (u <= a) return { s: v * u, speed: 1 };
+    const w = u - a;
+    return { s: v * a + v * w - (v * w * w) / (2 * (1 - a)), speed: 1 - w / (1 - a) };
+  }
+
+  let introState = intro ? 'walk' : 'done';
+  let introStart = 0;
+  const keyOffset = key.position.clone();
+
+  function updateIntro(t) {
+    const it = t - introStart;
+    if (introState === 'walk') {
+      const u = Math.min(1, it / WALK_TIME);
+      const { s, speed } = travel(u);
+      const at = pathAt(Math.min(1, s));
+      pivot.position.set(at.x, 0, at.z);
+      pivot.rotation.y = at.yaw; // mira hacia donde camina
+      const dist = s * pathLut.len;
+      const phase = (dist / STRIDE) * Math.PI * 2;
+      const amp = 0.55 * Math.min(1, speed * 1.4);
+      // Patas en diagonal: delantera izquierda con trasera derecha
+      stand.legs.fl.rotation.x = Math.sin(phase) * amp;
+      stand.legs.br.rotation.x = Math.sin(phase) * amp;
+      stand.legs.fr.rotation.x = Math.sin(phase + Math.PI) * amp;
+      stand.legs.bl.rotation.x = Math.sin(phase + Math.PI) * amp;
+      stand.bob.position.y = Math.abs(Math.sin(phase)) * 0.45 * Math.min(1, speed * 1.4);
+      stand.bob.rotation.z = Math.sin(phase) * 0.025 * speed;
+      stand.head.rotation.x = -Math.abs(Math.sin(phase)) * 0.05;
+      stand.head.rotation.y = Math.sin(phase * 0.5) * 0.06 * speed;
+      stand.tail.rotation.z = Math.sin(phase * 0.5) * 0.25;
+      stand.tail.rotation.x = -0.1 + Math.sin(phase) * 0.06;
+      if (u >= 1) {
+        introState = 'sit';
+        startSit(t);
+      }
+    } else if (introState === 'sit') {
+      const k = Math.min(1, (it - WALK_TIME) / SIT_TIME);
+      const e = k * k * (3 - 2 * k);
+      pivot.position.set(0, 0, 0);
+      pivot.rotation.y = walkEndYaw + (facing - walkEndYaw) * e;
+      yaw = pivot.rotation.y;
+      if (k >= 1) {
+        introState = 'done';
+        springK = SPRING_K;
+        springC = SPRING_C;
+        container.dispatchEvent(new CustomEvent('cat:ready'));
+      }
+    }
+    // La luz y su sombra siguen al gato
+    key.position.set(pivot.position.x + keyOffset.x, keyOffset.y, pivot.position.z + keyOffset.z);
+    key.target.position.set(pivot.position.x, 0, pivot.position.z);
+  }
+
+  // Volver a ver la entrada
+  function replayIntro() {
+    if (!stand) return;
+    for (const p of partList) {
+      p.mesh.visible = false;
+      p.off.fill(0);
+      p.vel.fill(0);
+      p.asleep.fill(1);
+    }
+    for (const m of stand.meshes) m.visible = true;
+    headGroup.rotation.set(0, 0, 0);
+    introStart = performance.now() / 1000 - t0;
+    introState = 'walk';
+  }
 
   function stepPart(p, dt, t, ray) {
     const { n, home, off, vel, delay, asleep, mesh } = p;
@@ -391,9 +652,9 @@ export function mountCat(container, anchor = container, opts = {}) {
 
       if (asleep[i]) continue;
 
-      vx += (-SPRING_K * ox - SPRING_C * vx) * dt;
-      vy += (-SPRING_K * oy - SPRING_C * vy) * dt;
-      vz += (-SPRING_K * oz - SPRING_C * vz) * dt;
+      vx += (-springK * ox - springC * vx) * dt;
+      vy += (-springK * oy - springC * vy) * dt;
+      vz += (-springK * oz - springC * vz) * dt;
       ox += vx * dt;
       oy += vy * dt;
       oz += vz * dt;
@@ -425,7 +686,7 @@ export function mountCat(container, anchor = container, opts = {}) {
   // Al hacer clic, los cubos salen despedidos y vuelven a montarse.
   let lastBurst = -10;
   function burst(t) {
-    if (settled || t - lastBurst < 0.6) return;
+    if (settled || introState !== 'done' || t - lastBurst < 0.6) return;
     lastBurst = t;
     for (const p of partList) {
       for (let i = 0; i < p.n; i++) {
@@ -498,6 +759,11 @@ export function mountCat(container, anchor = container, opts = {}) {
     const dist = clamp(visibleH / (2 * Math.tan((fov * Math.PI) / 360)), 30, 1200);
     camera.position.set(0, dist * tilt, dist * Math.sqrt(1 - tilt * tilt));
     camera.lookAt(0, 0, 0);
+    // Niebla del color del fondo: lo lejano se funde en la oscuridad.
+    if (scene.fog) {
+      scene.fog.near = dist + 8;
+      scene.fog.far = dist + 150;
+    }
 
     // Desplaza la imagen para que el gato quede en el centro del ancla.
     const dx = ar.left + ar.width / 2 - (cr.left + w / 2);
@@ -533,7 +799,9 @@ export function mountCat(container, anchor = container, opts = {}) {
     last = now;
     const t = Math.max(0, now / 1000 - t0);
 
-    if (still) {
+    if (introState !== 'done') {
+      updateIntro(t);
+    } else if (still) {
       pivot.rotation.y = facing;
       headGroup.rotation.set(0, opts.headYaw ?? 0, 0);
     } else {
@@ -568,7 +836,7 @@ export function mountCat(container, anchor = container, opts = {}) {
 
     // Rayo del cursor en el espacio local de cada pieza
     let rayWorld = null;
-    if (pointerInside && !settled) {
+    if (pointerInside && !settled && introState === 'done') {
       scene.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
       rayWorld = raycaster.ray;
@@ -609,6 +877,8 @@ export function mountCat(container, anchor = container, opts = {}) {
   raf = requestAnimationFrame(frame);
 
   container.classList.add('is-ready');
+  container.__replay = replayIntro;
+  if (!intro) setTimeout(() => container.dispatchEvent(new CustomEvent('cat:ready')), 0);
 
   if (still) {
     // Para calibrar: proyecta un punto del modelo a píxeles de pantalla.
